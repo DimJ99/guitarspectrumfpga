@@ -1,0 +1,14 @@
+.venv/
+build/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+results.xml
+*.fst
+*.vcd
+# Vivado droppings
+*.jou
+*.log
+*.str
+.Xil/
