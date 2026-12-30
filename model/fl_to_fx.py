@@ -9,6 +9,7 @@ class Q(NamedTuple):
     frac: int    # fraction bits
 
 SAMPLE  = Q(16, 15)
+DEC_OUT = Q(17, 15)   # extra integer bit: filtered output can overshoot full scale
 DEC_COEF = Q(18, 17)
 PFB_COEF = Q(18, 15)   # holds h * 4096
 PFB_OUT = Q(18, 15)

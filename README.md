@@ -23,7 +23,7 @@ The floating-point Python model is complete: decimator, 4-tap polyphase filter b
 power, and live/smoothed/peak-hold detectors, tested on sine waves and a simulated E major chord.
 
 I'm now converting it to a bit-accurate fixed-point model that the SystemVerilog will be checked
-against. The decimator (16-bit output), filter bank (18-bit) and FFT (24-bit, 18-bit twiddles) are done.
+against. The decimator (17-bit output), filter bank (18-bit) and FFT (24-bit, 18-bit twiddles) are done.
 On the chord, it matches the floating-point version to 65 dB SQNR on the quietest frame.
 
 | Block | Floating point | Fixed point | RTL |
@@ -35,7 +35,7 @@ On the chord, it matches the floating-point version to 65 dB SQNR on the quietes
 | Detectors (live, smoothed, peak hold) | done | next | |
 | Log (dB) | plots only | next | |
 
-Next up: full-scale overflow tests, then fixed-point power, detectors and log, then RTL.
+Full-scale overflow tests are done. Next up: fixed-point power, detectors and log, then RTL.
 
 ## Layout
 
@@ -158,8 +158,8 @@ Formats are signed. "18 / 15" means 18 bits in total, 15 of them after the binar
 
 | Block | Input | Coefficients | Coefficient count | Full-width result | Output |
 |---|---|---|---|---|---|
-| Decimator | 16 / 15 | 18 / 17 | 129 | 34 / 32 | 16 / 15 |
-| Filter bank | 16 / 15 | 18 / 15 (stores h × 4096) | 16384 | 33 / 30 | 18 / 15 |
+| Decimator | 16 / 15 | 18 / 17 | 129 | 34 / 32 | 17 / 15 |
+| Filter bank | 17 / 15 | 18 / 15 (stores h × 4096) | 16384 | 34 / 30 | 18 / 15 |
 | FFT | 18 / 15 | 18 / 16 twiddles | 2048 complex | 44 bits | 24 / 11 (real and imaginary) |
 
 The full-width results for the decimator and filter bank are the smallest accumulators that hold the
@@ -189,7 +189,7 @@ The decimator's output reaches 79.2 dB over the whole chord. Against a chain wit
 the FFT's quietest frame is 63.3 dB.
 
 SQNR falls as the strings decay because the rounding error stays about the same size while the signal
-shrinks. Nothing saturates on this chord; full-scale inputs are the next test.
+shrinks. Nothing saturates on this chord.
 
 ![SQNR of the filter bank and FFT outputs over the nine chord frames](docs/images/fixed_sqnr.png)
 
@@ -210,6 +210,33 @@ Run the FFT comparison with:
 ```bash
 .venv/bin/python -m model.fixed
 ```
+
+### Full-scale inputs
+
+Inputs at the 16-bit limit, to see what saturates. The decimator output was 16 bits at first and is now
+17, with the extra bit on the left (range ±2 instead of ±1).
+
+| Input | Decimator peak (full scale = 1) | Clipped at 16 bits | Clipped at 17 bits |
+|---|---|---|---|
+| 100 Hz square wave | 1.17 | yes | no |
+| 1 kHz sine | 1.02 | yes | no |
+| Constant (DC) | 1.08 | yes, at the edges only | no |
+
+**Square wave:** the decimator removes the upper harmonics, and without them the flat top overshoots
+(the Gibbs effect). A distorted guitar looks a lot like this, so it is the case the extra bit is for.
+
+![Decimator output for a square wave, clipped at 16 bits and intact at 17 bits](docs/images/fullscale_square.png)
+
+**Sine:** the rounded coefficients add up to slightly more than 1, so the peaks land one step past the
+16-bit maximum. The 1.02 in the table is a brief overshoot where the tone starts or stops.
+
+![Sine peaks one step above the 16-bit maximum](docs/images/fullscale_sine.png)
+
+**DC:** the FFT still saturates here, just barely. By stage 8 it has added up 256 full-scale samples, and
+that stage's range is ±256. Only a constant input at the limit does this, which isn't a sound, so it is
+left as is. At half level nothing clips.
+
+![Largest value in each FFT stage relative to its range, for full-level and half-level DC](docs/images/fullscale_dc.png)
 
 ## Setup
 

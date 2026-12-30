@@ -183,7 +183,7 @@ def downsample_f (audio, down, sample_rate, L = 129):
             if ((i % down) == 0):
                 out[k] = np.dot(padded[i : i + L], h)
                 k += 1
-        out = cov.narrow(out, 32, cov.SAMPLE)
+        out = cov.narrow(out, 32, cov.DEC_OUT)
         return out
     
 def generate_fixed_twiddles(n_fft=4096, frac_bits=16, total_bits=18):
