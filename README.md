@@ -201,16 +201,11 @@ shrinks. Nothing saturates on this chord; full-scale inputs are the next test.
 
 ![Filter bank output in floating and fixed point overlaid, with the error in LSBs below](docs/images/fixed_pfb.png)
 
-**FFT**
+**FFT** (quietest frame; where the fixed-point line drops off the bottom, that bin rounded to exactly zero)
 
-Each panel is one screen update, every 0.34 s, the way the live display will show it. All six strings
-(dashed lines) stay clear as the chord decays, and at those bins the fixed-point level is within 0.01 dB
-of floating point. The two only separate down in the noise floor. Power and dB are still computed in
-floating point here.
+![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft.png)
 
-![Fixed-point FFT of the chord over nine frames, with floating point behind it](docs/images/fixed_fft.png)
-
-To compare the quietest frame, including the error in every bin, run:
+Run the FFT comparison with:
 
 ```bash
 .venv/bin/python -m model.fixed
