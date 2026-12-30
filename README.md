@@ -203,7 +203,7 @@ shrinks. Nothing saturates on this chord; full-scale inputs are the next test.
 
 **FFT** (quietest frame; where the fixed-point line drops off the bottom, that bin rounded to exactly zero)
 
-![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft.png)
+![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error.png)
 
 Run the FFT comparison with:
 
