@@ -17,6 +17,26 @@ has to match the fixed-point model bit for bit.
 The long-term goal is for the same box to stand in for a Focusrite Scarlett: guitar in, effects and
 headphones out with under 2 ms of delay, and recording to a computer over USB.
 
+## Status
+
+The floating-point Python model is complete: decimator, 4-tap polyphase filter bank, 4096-point FFT,
+power, and live/smoothed/peak-hold detectors, tested on sine waves and a simulated E major chord.
+
+I'm now converting it to a bit-accurate fixed-point model that the SystemVerilog will be checked
+against. The decimator (16-bit output), filter bank (18-bit) and FFT (24-bit, 18-bit twiddles) are done.
+On the chord, it matches the floating-point version to 65 dB SQNR on the quietest frame.
+
+| Block | Floating point | Fixed point | RTL |
+|---|---|---|---|
+| Decimator | done | done | |
+| Filter bank | done | done | |
+| FFT | done | done | |
+| Power | done | next | |
+| Detectors (live, smoothed, peak hold) | done | next | |
+| Log (dB) | plots only | next | |
+
+Next up: full-scale overflow tests, then fixed-point power, detectors and log, then RTL.
+
 ## Layout
 
 ```
@@ -39,7 +59,7 @@ build/      all generated output (git-ignored)
 ## Floating-point model
 
 The whole signal chain runs in floating-point Python, in [model/mode.py](model/mode.py). It is the
-reference for the fixed-point model, which comes next, and then the RTL.
+reference for the [fixed-point model](#fixed-point-model).
 
 | Stage | Function | What it does |
 |---|---|---|
@@ -122,6 +142,74 @@ which keeps three values per bin. All six strings show a peak in every mode.
 **Peak hold:** the largest value seen so far in each bin.
 
 ![Peak-hold detector output over nine frames](docs/images/detector_peak.png)
+
+## Fixed-point model
+
+The bit-accurate model the SystemVerilog will be checked against is in [model/fixed.py](model/fixed.py),
+with the number formats and rounding in [model/fl_to_fx.py](model/fl_to_fx.py). The decimator, filter
+bank and FFT are done.
+
+Every block computes at full width, then rounds once (half to even) and saturates. In the FFT, that
+happens at the output of each butterfly stage.
+
+### Word sizes
+
+Formats are signed. "18 / 15" means 18 bits in total, 15 of them after the binary point.
+
+| Block | Input | Coefficients | Coefficient count | Full-width result | Output |
+|---|---|---|---|---|---|
+| Decimator | 16 / 15 | 18 / 17 | 129 | 34 / 32 | 16 / 15 |
+| Filter bank | 16 / 15 | 18 / 15 (stores h × 4096) | 16384 | 33 / 30 | 18 / 15 |
+| FFT | 18 / 15 | 18 / 16 twiddles | 2048 complex | 44 bits | 24 / 11 (real and imaginary) |
+
+The full-width results for the decimator and filter bank are the smallest accumulators that hold the
+worst-case input with these coefficients. The FFT's is a 25-bit difference times an 18-bit twiddle,
+plus one bit for combining two products.
+
+The FFT keeps a 24-bit word throughout. It holds 15 fraction bits through the first eight stages, then
+drops one in each of the last four to make room for growth:
+
+| FFT stage | 1–8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|
+| Fraction bits | 15 | 14 | 13 | 12 | 11 |
+| Range | ±256 | ±512 | ±1024 | ±2048 | ±4096 |
+
+### Accuracy on the E major chord
+
+SQNR is signal power over error power, against the floating-point model. The filter bank and FFT rows
+include the error of the blocks before them, except that their floating-point reference starts from
+decimator output rounded to 16 bits.
+
+| Block output | SQNR, loudest frame (0) | SQNR, quietest frame (8) |
+|---|---|---|
+| Filter bank | 79.1 dB | 68.2 dB |
+| FFT | 77.6 dB | 65.2 dB |
+
+The decimator's output reaches 79.2 dB over the whole chord. Against a chain with no rounding anywhere,
+the FFT's quietest frame is 63.3 dB.
+
+SQNR falls as the strings decay because the rounding error stays about the same size while the signal
+shrinks. Nothing saturates on this chord; full-scale inputs are the next test.
+
+![SQNR of the filter bank and FFT outputs over the nine chord frames](docs/images/fixed_sqnr.png)
+
+**Decimator**
+
+![Decimator output in floating and fixed point overlaid, with the error in LSBs below](docs/images/fixed_decimator.png)
+
+**Filter bank**
+
+![Filter bank output in floating and fixed point overlaid, with the error in LSBs below](docs/images/fixed_pfb.png)
+
+**FFT** (quietest frame; where the fixed-point line drops off the bottom, that bin rounded to exactly zero)
+
+![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft.png)
+
+Run the FFT comparison with:
+
+```bash
+.venv/bin/python -m model.fixed
+```
 
 ## Setup
 

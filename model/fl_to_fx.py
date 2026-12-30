@@ -13,7 +13,7 @@ DEC_COEF = Q(18, 17)
 PFB_COEF = Q(18, 15)   # holds h * 4096
 PFB_OUT = Q(18, 15)
 TWIDDLE = Q(18, 16)
-FFT_OUT = Q(24, 15)
+FFT_OUT = Q(24, 11)
 
 
 
