@@ -3,7 +3,7 @@ import numpy as np
 from scipy.io.wavfile import write
 from scipy.signal import resample_poly
 import model.chord as cp
-
+import math as math
 def kaiserf(L, beta, fc):
     w = np.kaiser(L, beta)
     hd = 2 * fc * np.sinc(2 * fc * (np.arange((-L + 1) / 2, (L + 1) / 2)))
@@ -52,8 +52,7 @@ def manual_fft_dif(folded):
 
     return result
 
-import matplotlib.pyplot as plt
-import numpy as np
+
 
 
 def compare_fft(folded, fs=12000, frame_idx=0):
@@ -66,10 +65,9 @@ def compare_fft(folded, fs=12000, frame_idx=0):
   freqs = np.fft.rfftfreq(N, d=1 / fs)
 
   # True complex magnitude difference |X_np[k] - X_manual[k]| (checks amplitude + phase)
-  mask = freqs <= 600
   complex_err = np.abs(folded_fft[frame_idx] - manual[frame_idx])
-  max_err = np.max(complex_err[mask])
-  mean_err = np.mean(complex_err[mask])
+  max_err = np.max(complex_err)
+  mean_err = np.mean(complex_err)
 
   fig, (ax1, ax2) = plt.subplots(
       2, 1, figsize=(10, 6.5), sharex=True, gridspec_kw={"height_ratios": [2, 1]}
@@ -93,7 +91,7 @@ def compare_fft(folded, fs=12000, frame_idx=0):
       linestyle="--",
   )
 
-  ax1.set_ylabel("Power (dB)", fontsize=10, fontweight="medium")
+  ax1.set_ylabel("Power (dB)", fontsize=10, fontweight="normal")
   ax1.set_title(
       f"PFB Channelizer Output Comparison — Frame {frame_idx}",
       fontsize=12,
@@ -101,8 +99,8 @@ def compare_fft(folded, fs=12000, frame_idx=0):
       loc="left",
       pad=10,
   )
-  ax1.set_xlim(0, 1000)
-  ax1.legend(frameon=True, facecolor="white", framealpha=0.9, loc="upper right")
+  ax1.set_xlim(0, fs / 2)
+  ax1.legend(frameon=False, loc="lower right", bbox_to_anchor=(1, 1), ncol=2, fontsize=9)
 
   # --- Bottom Plot: True Complex Error (Log Scale) ---
   err_plot = np.maximum(complex_err, 1e-16)
@@ -123,8 +121,8 @@ def compare_fft(folded, fs=12000, frame_idx=0):
       ),
   )
 
-  ax2.set_xlabel("Frequency (Hz)", fontsize=10, fontweight="medium")
-  ax2.set_ylabel("Complex Error |ΔX|", fontsize=10, fontweight="medium")
+  ax2.set_xlabel("Frequency (Hz)", fontsize=10, fontweight="normal")
+  ax2.set_ylabel("Complex Error |ΔX|", fontsize=10, fontweight="normal")
   ax2.set_title(
       "Complex Magnitude Error |np.fft.rfft − manual_fft_dif|",
       fontsize=10.5,
@@ -144,11 +142,106 @@ def compare_fft(folded, fs=12000, frame_idx=0):
   plt.tight_layout()
   plt.show()
 
+def plot_detector_grids(
+    history: list[np.ndarray],
+    fs_eff: float = 12000.0,
+    max_freq: float = 500.0,
+    target_freqs: list[float] | None = None
+) -> None:
+    hist_arr = np.array(history)  # Shape: (sets, N//2, 3)
+    num_sets, num_bins, _ = hist_arr.shape
+    freqs = np.linspace(0, fs_eff / 2, num_bins, endpoint=False)
+    
+    # Pick 9 evenly spaced frame indices from 0 to num_sets - 1
+    num_plots = min(9, num_sets)
+    frame_indices = np.linspace(0, num_sets - 1, num_plots, dtype=int)
+    
+    modes = ["Live (y = x)", "Smoothed (EMA)", "Peak Hold (max)"]
+    colors = ["tab:blue", "tab:orange", "tab:green"]
+    eps = 1e-12
 
+    # Compute global Y-axis limits (in dB) across all frames for consistent comparison
+    all_db = 10 * np.log10(np.maximum(hist_arr, eps))
+    max_bin = int((max_freq / (fs_eff / 2)) * num_bins)
+    y_max = np.max(all_db[:, :max_bin, :]) + 5
+    y_min = max(np.min(all_db[:, :max_bin, :]), y_max - 100)  # Cap dynamic range at 100 dB
+
+    # Loop over the 3 detector modes -> creates 3 separate figures/pages
+    for mode_idx in range(3):
+        fig, axes = plt.subplots(3, 3, figsize=(14, 9), sharex=True, sharey=True)
+        fig.suptitle(f"Frame-by-Frame Evolution: {modes[mode_idx]}", fontsize=14, fontweight="bold")
+        axes_flat = axes.flatten()
+
+        for subplot_idx, ax in enumerate(axes_flat):
+            if subplot_idx >= num_plots:
+                ax.axis("off")  # Hide unused subplots if sets < 9
+                continue
+
+            frame_idx = frame_indices[subplot_idx]
+            spec_db = all_db[frame_idx, :, mode_idx]
+
+            ax.plot(freqs, spec_db, color=colors[mode_idx], linewidth=1.2)
+            ax.set_title(f"Frame {frame_idx} (t ≈ {frame_idx * (4096 / fs_eff):.2f}s)", fontsize=10)
+            ax.set_xlim(0, max_freq)
+            ax.set_ylim(y_min, y_max)
+            ax.grid(True, linestyle=":", alpha=0.6)
+
+            # Optional: Overlay faint vertical lines at your E-major chord frequencies
+            if target_freqs:
+                for f in target_freqs:
+                    ax.axvline(f, color="red", linestyle="--", alpha=0.3, linewidth=0.8)
+
+        # Label outer edges only to keep the 3x3 grid clean
+        for ax in axes[-1, :]:
+            ax.set_xlabel("Frequency (Hz)")
+        for ax in axes[:, 0]:
+            ax.set_ylabel("Power (dB)")
+
+        plt.tight_layout()
+
+    plt.show()
 def power (fft):
     return fft.real**2 + fft.imag**2
+    
+
+def ram_det(pwr, k, ram, reset=False):
+    sets, N = pwr.shape
+    half_N = N // 2
+    x = pwr[0, :half_N]
+
+    if reset:
+        ram[:, :] = x[:, None]
+        return
+
+    ram[:, 0] = x
+    ram[:, 1] += (x - ram[:, 1]) / (2**k)
+    ram[:, 2] = np.maximum(x, ram[:, 2])
+    return ram
 
 
+
+def downsample (audio, down, sample_rate, L = 129):
+        if L % 2 == 0:
+            L += 1
+        k = 0
+        beta = 8
+        half = L // 2
+        w = np.kaiser(L, beta)
+        n = np.arange(-half, half + 1)
+        h = (2 * 0.4 * (sample_rate / down) / sample_rate) * np.sinc(2 * 0.4 * (sample_rate / down) * n / sample_rate)
+        h = h * w
+        h = h / np.sum(h)
+        
+        padded = np.pad(audio, half, mode='constant')
+        out = np.zeros(math.ceil(len(audio) / down))
+        
+        for i in range(len(audio)):
+            if ((i % down) == 0):
+                out[k] = np.dot(padded[i : i + L], h)
+                k += 1
+            
+        return out
+    
 def main() -> None:
     e_major_freqs = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63]
     sample_rate = 48000
@@ -156,19 +249,37 @@ def main() -> None:
     P = 4 
     N = 4096
     audio = cp.generate_chord(e_major_freqs, sample_rate=sample_rate)
-    audio = resample_poly(audio, up=1, down=4)
+    audio = downsample(audio,sample_rate = 48000,down=4)
     L = 16384
     beta = 8
     fc = 1.025 * 1 / N
+    ram = np.zeros((N // 2, 3))
     h = kaiserf(L, beta, fc)
     folded_output = pfb_fold(audio, h, N, L)
+    sets, _ = folded_output.shape
+    history = []
+
+    # for i in range(sets):
+    #     frame = folded_output[i:i+1] 
+    #     fft_out = manual_fft_dif(frame)
+    #     pwr = power(fft_out) 
+    #     ram_det(pwr, 2, ram, reset=(i == 0))
+    #     history.append(ram.copy())     
+    
+#     plot_detector_grids(
+#     history=history,
+#     fs_eff=sample_rate / 4,   # 12000 Hz after down=4 decimation
+#     max_freq=500.0,
+#     target_freqs=e_major_freqs
+# )
+
     compare_fft(folded_output, fs=sample_rate // 4, frame_idx=0)
     
 
-    t = np.linspace(0, 4, 48000, endpoint=False)
+    t = np.linspace(0, 4, 192000, endpoint=False)
     
-    x = np.sin(2 * np.pi * 880 * t)
-
+    x = np.sin(2 * np.pi * 1000 * t)
+    x = downsample(x,sample_rate = 48000,down=4)
     folded_output = pfb_fold(x, h, N, L)
     compare_fft(folded_output, fs=12000, frame_idx=0)
 if __name__ == "__main__":

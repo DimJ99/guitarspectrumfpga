@@ -3,6 +3,20 @@
 Guitar audio → decimate 48 → 12 kHz → polyphase filter bank → 4096-point R2²SDF FFT → dB,
 in SystemVerilog, verified bit for bit against a Python model, targeting 250 MHz in Vivado.
 
+## Goal
+
+Build a real-time guitar spectrum analyzer in SystemVerilog, designed from scratch and running on my
+own FPGA board. A guitar signal is sampled at 48 kHz, decimated to 12 kHz, and sent through a 4-tap
+polyphase filter bank and a 4096-point pipelined FFT (R2²SDF), giving 2.9 Hz bins, fine enough to tell
+apart the lowest notes on the neck. Power, smoothing, peak hold and dB stages then drive a live
+display, so I can strum a chord and see every string.
+
+Each block starts as a Python model, first in floating point and then in fixed point, and the hardware
+has to match the fixed-point model bit for bit.
+
+The long-term goal is for the same box to stand in for a Focusrite Scarlett: guitar in, effects and
+headphones out with under 2 ms of delay, and recording to a computer over USB.
+
 ## Layout
 
 ```
@@ -18,8 +32,80 @@ tools/      shared tooling (no design logic):
   plot_spectrum.py plot/overlay spectra (model vs RTL), mark open-string frequencies
 vivado/     build.tcl: out-of-context synth/impl + timing PASS/FAIL. Optional vivado/<top>.xdc
 data/       WAV files and other inputs
+docs/images/ plots used in this README
 build/      all generated output (git-ignored)
 ```
+
+## Floating-point model
+
+The whole signal chain runs in floating-point Python, in [model/mode.py](model/mode.py). It is the
+reference for the fixed-point model, which comes next, and then the RTL.
+
+| Stage | Function | What it does |
+|---|---|---|
+| Test signal | `generate_chord` | Synthetic open E major chord: six Karplus-Strong strings, strummed 30 ms apart, 48 kHz |
+| Decimate | `downsample` | 129-tap Kaiser-windowed sinc (β = 8), 4.8 kHz cutoff, keeps every 4th sample: 48 → 12 kHz |
+| Filter bank | `kaiserf`, `pfb_fold` | 4-tap polyphase filter bank: 16384-point Kaiser prototype (β = 8) folded into 4096 branches |
+| FFT | `manual_fft_dif` | 4096-point radix-2 decimation-in-frequency FFT with bit-reversed reordering, 2.93 Hz per bin |
+| Power | `power` | re² + im², converted to dB for plotting |
+| Detector | `ram_det` | Per-bin live, smoothed and peak-hold values |
+
+The filter bank uses P = 4, so each of the 4096 branches is a 4-tap FIR: every FFT input sample is the
+sum of four coefficient × sample products, taken 4096 samples apart. Each output frame therefore spans
+16384 input samples (1.37 s) and a new one starts every 4096 (0.34 s).
+
+`generate_chord` is in [model/chord.py](model/chord.py). Run the FFT comparison with:
+
+```bash
+.venv/bin/python -m model.mode
+```
+
+### Test chord
+
+One 4096-point frame of the chord, using SciPy's resampler, a Blackman window and NumPy's FFT as an
+independent check of the input. The dashed lines mark the six open strings: 82.41, 123.47, 164.81,
+207.65, 246.94 and 329.63 Hz. The other peaks are harmonics.
+
+![Spectrum of one frame of the E major chord, with a peak at each of the six string frequencies](docs/images/chord_frame.png)
+
+### FFT accuracy
+
+`manual_fft_dif` is compared with `np.fft.rfft` on the same filter bank output. The error is
+|X_numpy − X_manual|, so it covers both amplitude and phase. Statistics are for frame 0, over all
+bins from 0 to 6 kHz.
+
+| Input | Max error | Mean error | Max error / spectrum peak |
+|---|---|---|---|
+| E major chord | 4.58e-11 | 8.27e-13 | 4.9e-14 |
+| 1 kHz sine | 2.03e-14 | 6.21e-17 | 4.1e-14 |
+
+The absolute errors differ because the chord uses 16-bit integer scale and the sine has amplitude 1.
+Relative to the peak they are about the same, and down at double-precision rounding level.
+
+**E major chord**
+
+![Chord spectrum from both FFTs overlaid, with the complex error per bin below](docs/images/fft_error_chord.png)
+
+**1 kHz sine** (the flat −120 dB floor is the 1e-12 offset added before taking the log)
+
+![1 kHz sine spectrum from both FFTs overlaid, with the complex error per bin below](docs/images/fft_error_tone.png)
+
+### Detector modes
+
+The chord produces nine frames, one every 0.34 s. Each is run through `manual_fft_dif` and `ram_det`,
+which keeps three values per bin. All six strings show a peak in every mode.
+
+**Live:** the current frame only, so the peaks fall as the strings decay.
+
+![Live detector output over nine frames](docs/images/detector_live.png)
+
+**Smoothed:** exponential moving average, y += (x − y) / 4. The divide is a 2-bit shift in hardware.
+
+![Smoothed detector output over nine frames](docs/images/detector_ema.png)
+
+**Peak hold:** the largest value seen so far in each bin.
+
+![Peak-hold detector output over nine frames](docs/images/detector_peak.png)
 
 ## Setup
 
