@@ -90,6 +90,22 @@ Relative to the peak they are about the same, and down at double-precision round
 
 ![1 kHz sine spectrum from both FFTs overlaid, with the complex error per bin below](docs/images/fft_error_tone.png)
 
+### Anti-aliasing test
+
+After decimation to 12 kHz, anything above 6 kHz folds back into the spectrum, so `downsample` has to
+filter it out first. To check this, a 7 kHz sine at 48 kHz goes through the full chain. If it leaked
+through, it would show up at 12 − 7 = 5 kHz.
+
+| 7 kHz sine | Level at 5 kHz |
+|---|---|
+| Every 4th sample kept, no filter | −6.0 dB (full strength) |
+| Through `downsample` | −97.4 dB |
+
+The filter removes 91 dB of it. The spike at 5 kHz in the plot is that −97 dB residue; it only looks
+tall because the axis runs from about −120 to −97 dB.
+
+![Spectrum of a 7 kHz sine after decimation, with only a −97 dB residue at 5 kHz](docs/images/alias_7khz.png)
+
 ### Detector modes
 
 The chord produces nine frames, one every 0.34 s. Each is run through `manual_fft_dif` and `ram_det`,
