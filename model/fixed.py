@@ -7,6 +7,46 @@ import math as math
 import model.mode as fm
 import model.fl_to_fx as cov
 
+
+# ----------------------------------------------------------------------
+# Plotting
+# ----------------------------------------------------------------------
+
+
+def _extract_float_frame(float_fft: np.ndarray, frame_idx: int) -> np.ndarray:
+    """Return a 1D complex128 FFT frame from (N,) or (frames, N) layouts."""
+    flt = np.asarray(float_fft)
+    if flt.ndim == 1:
+        flt = flt[None, :]
+    elif flt.ndim != 2:
+        raise ValueError(f"Unsupported float_fft ndim={flt.ndim} with shape {flt.shape}.")
+    return flt[frame_idx].astype(np.complex128)
+
+
+def _prepare_one_sided_frame(
+    frame: np.ndarray,
+    fs: float,
+    one_sided: bool,
+    max_freq: float | None = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Slice a complex FFT frame and return (freqs, frame_slice)."""
+    n_fft = frame.shape[0]
+    if one_sided:
+        bins = n_fft // 2 + 1
+        frame_slice = frame[:bins]
+        freqs = np.fft.rfftfreq(n_fft, d=1.0 / fs)
+    else:
+        frame_slice = frame
+        freqs = np.fft.fftfreq(n_fft, d=1.0 / fs)
+
+    if max_freq is not None:
+        mask = (freqs >= 0) & (freqs <= max_freq)
+        freqs = freqs[mask]
+        frame_slice = frame_slice[mask]
+
+    return freqs, frame_slice
+
+
 def _extract_fixed_frame(fixed_fft: np.ndarray, frame_idx: int) -> np.ndarray:
     """Return a 1D complex128 FFT frame from complex or [real, imag] layouts."""
     fx = np.asarray(fixed_fft)
@@ -45,6 +85,105 @@ def _extract_fixed_frame(fixed_fft: np.ndarray, frame_idx: int) -> np.ndarray:
         return real.astype(np.float64) + 1j * imag.astype(np.float64)
 
     raise ValueError(f"Unsupported fixed_fft ndim={fx.ndim} with shape {fx.shape}.")
+
+
+def plot_block(x, flt, fx, q, title, xlabel):
+    """Float vs fixed output of one block, with the error in LSBs. flt is in real units, fx is integers."""
+    err = fx - flt * 2.0**q.frac
+    fig, (ax1, ax2) = plt.subplots(
+        2, 1, figsize=(10, 6.5), sharex=True, gridspec_kw={"height_ratios": [2, 1]}
+    )
+    ax1.plot(x, flt, color="#2b5c8f", linewidth=2.6, alpha=0.5, label="Float")
+    ax1.plot(x, fx / 2.0**q.frac, color="#d95f02", linewidth=1.4, linestyle="--", label="Fixed")
+    ax1.set_title(title, fontsize=12, fontweight="bold", loc="left", pad=10)
+    ax1.set_ylabel("Value")
+    ax1.set_xlim(x[0], x[-1])
+    ax1.legend(frameon=False, loc="lower right", bbox_to_anchor=(1, 1), ncol=2, fontsize=9)
+    ax2.plot(x, err, color="#c0392b", linewidth=0.9)
+    ax2.set_ylabel("Error (LSB)")
+    ax2.set_xlabel(xlabel)
+    for ax in (ax1, ax2):
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.grid(True, linestyle=":", linewidth=0.7, alpha=0.6)
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_fixed_fft_grid(
+    fixed_fft: np.ndarray,
+    float_fft: np.ndarray | None = None,
+    q_out: cov.Q | None = None,
+    fs: float = 12000.0,
+    one_sided: bool = True,
+    max_freq: float | None = None,
+    target_freqs: list[float] | None = None,
+    eps: float = 1e-12,
+) -> None:
+    """Fixed-point FFT power across up to 9 evenly spaced frames, over float if float_fft is given."""
+    fx_arr = np.asarray(fixed_fft)
+    if np.iscomplexobj(fx_arr):
+        num_sets = 1 if fx_arr.ndim == 1 else fx_arr.shape[0]
+    elif fx_arr.ndim == 2:
+        num_sets = 1
+    elif fx_arr.ndim == 3:
+        num_sets = fx_arr.shape[0]
+    else:
+        raise ValueError(f"Unsupported fixed_fft ndim={fx_arr.ndim} with shape {fx_arr.shape}.")
+
+    num_plots = min(9, num_sets)
+    frame_indices = np.linspace(0, num_sets - 1, num_plots, dtype=int)
+
+    scale = (2.0 ** q_out.frac) if q_out is not None else 1.0
+    frames_fx = []
+    frames_flt = []
+    freqs = None
+
+    for idx in frame_indices:
+        fx_frame = _extract_fixed_frame(fixed_fft, idx) / scale
+        freqs, fx_s = _prepare_one_sided_frame(fx_frame, fs, one_sided, max_freq)
+        frames_fx.append(10.0 * np.log10(np.abs(fx_s) ** 2 + eps))
+        if float_fft is not None:
+            _, flt_s = _prepare_one_sided_frame(_extract_float_frame(float_fft, idx), fs, one_sided, max_freq)
+            frames_flt.append(10.0 * np.log10(np.abs(flt_s) ** 2 + eps))
+
+    n_fft = fx_frame.shape[0]
+    all_db = np.asarray(frames_fx)
+    y_max = float(np.max(all_db)) + 5.0
+    y_min = max(float(np.min(all_db)), y_max - 100.0)
+
+    fig, axes = plt.subplots(3, 3, figsize=(14, 9), sharex=True, sharey=True)
+    fig.suptitle(f"Fixed-Point FFT — {num_plots} Frames", fontsize=14, fontweight="bold")
+    axes_flat = axes.flatten()
+
+    for i, ax in enumerate(axes_flat):
+        if i >= num_plots:
+            ax.axis("off")
+            continue
+
+        idx = frame_indices[i]
+        if frames_flt:
+            ax.plot(freqs, frames_flt[i], color="#2b5c8f", linewidth=2.6, alpha=0.5, label="Float")
+        ax.plot(freqs, frames_fx[i], color="#d95f02", linewidth=1.2, label="Fixed")
+        ax.set_title(f"Frame {idx} (t ≈ {idx * (n_fft / fs):.2f}s)", fontsize=10)
+        ax.set_xlim(freqs[0], freqs[-1])
+        ax.set_ylim(y_min, y_max)
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.grid(True, linestyle=":", linewidth=0.7, alpha=0.6)
+
+        if target_freqs:
+            for f in target_freqs:
+                ax.axvline(f, color="red", linestyle="--", alpha=0.3, linewidth=0.8)
+
+    for ax in axes[-1, :]:
+        ax.set_xlabel("Frequency (Hz)")
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Power (dB)")
+
+    axes_flat[0].legend(fontsize=8)
+    plt.tight_layout(rect=[0, 0, 1, 0.96])
+    plt.show()
 
 
 def compare_fixed_float_fft(
@@ -155,6 +294,34 @@ def compare_fixed_float_fft(
     plt.show()
 
 
+def plot_detectors(history, history_f, q, col=0, fs=12000.0, N=4096, max_freq=500.0):
+    """Float vs fixed detector output. col: 0 = live, 1 = smoothed, 2 = peak hold."""
+    names = ["Live", "Smoothed", "Peak hold"]
+    flt = np.asarray(history, dtype=float)[:, :, col]
+    fx = np.asarray(history_f, dtype=float)[:, :, col] / 2.0**q.frac * 64   # 8**2, power is squared
+    freqs = np.arange(N // 2) * fs / N
+    fig, axes = plt.subplots(3, 3, figsize=(14, 9), sharex=True, sharey=True)
+    for i, ax in enumerate(axes.flat[:len(flt)]):
+        sqnr = 10 * np.log10(np.sum(flt[i]**2) / max(np.sum((flt[i] - fx[i])**2), 1e-30))
+        ax.plot(freqs, 10 * np.log10(flt[i] + 1e-12), color="#2b5c8f", lw=2, alpha=0.6, label="Float")
+        ax.plot(freqs, 10 * np.log10(fx[i] + 1e-12), color="#d95f02", lw=1.2, ls="--", label="Fixed")
+        ax.set_title(f"Frame {i} (SQNR {sqnr:.1f} dB)", fontsize=10)
+        ax.set_xlim(0, max_freq)
+        ax.set_ylim(-40, 65)
+        ax.grid(True, ls=":", alpha=0.6)
+    axes[0, 0].legend(fontsize=8)
+    fig.suptitle(f"Float vs fixed: {names[col]}", fontweight="bold")
+    fig.supxlabel("Frequency (Hz)")
+    fig.supylabel("Power (dB)")
+    plt.tight_layout()
+    plt.show()
+
+
+# ----------------------------------------------------------------------
+# Fixed-point blocks
+# ----------------------------------------------------------------------
+
+
 def pfb_fold_f(x, h, N, FL):
     total = np.zeros((((len(x) - FL) // N) + 1, N), dtype=np.int64)
     for i in range(((len(x) - FL) // N) + 1):
@@ -164,6 +331,8 @@ def pfb_fold_f(x, h, N, FL):
             total[i] += bank[k*N : (k+1)*N]
     total = cov.narrow(total, 30, cov.PFB_OUT)
     return total
+
+
 def downsample_f (audio, down, sample_rate, L = 129):
         if L % 2 == 0:
             L += 1
@@ -185,7 +354,8 @@ def downsample_f (audio, down, sample_rate, L = 129):
                 k += 1
         out = cov.narrow(out, 32, cov.DEC_OUT)
         return out
-    
+
+
 def generate_fixed_twiddles(n_fft=4096, frac_bits=16, total_bits=18):
     scale = 1 << frac_bits
     max_val = (1 << (total_bits - 1)) - 1
@@ -254,6 +424,33 @@ def manual_fft_dif_f(folded):
     return result
 
 
+def power_f(fft):
+    re = fft[:, :, 0].astype(np.int64, copy=False)
+    im = fft[:, :, 1].astype(np.int64, copy=False)
+    x = re * re + im * im
+    return cov.narrow(x, 22, cov.POWER)
+
+
+def ram_det_f(pwr, k, ram, reset=False):
+    pwr = np.asarray(pwr)
+    N = pwr.shape[-1]
+    half_N = N // 2
+    x = pwr[0, :half_N].astype(np.int64, copy=False)
+
+    xs = x << (cov.SMOOTH.frac - cov.POWER.frac)
+
+    if reset:
+        ram[:, 0] = x
+        ram[:, 1] = xs
+        ram[:, 2] = x
+        return ram
+    ram[:, 0] = x
+    delta = (xs - ram[:, 1]) >> k
+    ram[:, 1] = ram[:, 1] + delta
+    ram[:, 2] = np.maximum(x, ram[:, 2])
+    return ram
+
+# def log()
 
 def main() -> None:
     e_major_freqs = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63]
@@ -263,35 +460,55 @@ def main() -> None:
     N = 4096
     raw = cp.generate_chord(e_major_freqs, sample_rate=sample_rate)
     audio = fm.downsample(raw,sample_rate = 48000,down=4)
+    audio_flt = audio                # before rounding, for the decimator plot
     audio = np.rint (audio)
     L = 16384
     beta = 8
     fc = 1.025 * 1 / N
     ram = np.zeros((N // 2, 3))
+    ram_f = np.zeros((N // 2, 3), dtype=np.int64)
     h = fm.kaiserf(L, beta, fc)
     folded_output = fm.pfb_fold(audio, h, N, L)
     sets, _ = folded_output.shape
     history = []
+    fft_flt = []
     for i in range(sets):
         frame = folded_output[i:i+1] 
         fft_out = fm.manual_fft_dif(frame)
-        # pwr = fm.power(fft_out) 
-        # fm.ram_det(pwr, 2, ram, reset=(i == 0))
-        # history.append(ram.copy())     
+        fft_flt.append(fft_out[0])
+        pwr = fm.power(fft_out) 
+        fm.ram_det(pwr, 2, ram, reset=(i == 0))
+        history.append(ram.copy())     
 
     
     audio_f = downsample_f (raw, sample_rate = 48000,down=4)
     h = cov.to_fixed(h * N, cov.PFB_COEF)
+    history_f = []
+    fft_fx = []
     folded_output_f = pfb_fold_f(audio_f, h, N, L)
     for i in range(sets):
         frame_f = folded_output_f[i:i+1] 
         fft_out_f = manual_fft_dif_f(frame_f)
-        # pwr = fm.power(fft_out) 
-        # fm.ram_det(pwr, 2, ram, reset=(i == 0))
-        # history.append(ram.copy())     
-    fx = fft_out_f.astype(np.float64) * (2.0 ** cov.SAMPLE.frac) / N   # x8
-    compare_fixed_float_fft(fft_out, fx, q_out=cov.FFT_OUT)
+        fft_fx.append(fft_out_f[0])
+        pwr_f = power_f(fft_out_f) 
+        ram_det_f(pwr_f, 2, ram_f, reset=(i == 0))
+        history_f.append(ram_f.copy())     
 
+    fft_flt = np.array(fft_flt)
+    fft_fx = np.array(fft_fx) * (2.0 ** cov.SAMPLE.frac) / N   # x8, to match the float scale
+
+    s = slice(2400, 2880)
+    plot_block(np.arange(2400, 2880) / 12, audio_flt[s] / 2.0**cov.SAMPLE.frac, audio_f[s],
+               cov.DEC_OUT, "Decimator output", "Time (ms)")
+    plot_block(np.arange(600), folded_output[0, :600] * N / 2.0**cov.SAMPLE.frac, folded_output_f[0, :600],
+               cov.PFB_OUT, "Filter bank output, frame 0", "Branch")
+
+    plot_fixed_fft_grid(fft_fx, fft_flt, q_out=cov.FFT_OUT, max_freq=500.0, target_freqs=e_major_freqs)
+
+    compare_fixed_float_fft(fft_flt, fft_fx, q_out=cov.FFT_OUT, frame_idx=0)
+
+    for col in range(3):
+        plot_detectors(history, history_f, cov.SMOOTH if col == 1 else cov.POWER, col)
 
 
 if __name__ == "__main__":

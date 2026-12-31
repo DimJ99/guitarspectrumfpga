@@ -23,19 +23,20 @@ The floating-point Python model is complete: decimator, 4-tap polyphase filter b
 power, and live/smoothed/peak-hold detectors, tested on sine waves and a simulated E major chord.
 
 I'm now converting it to a bit-accurate fixed-point model that the SystemVerilog will be checked
-against. The decimator (17-bit output), filter bank (18-bit) and FFT (24-bit, 18-bit twiddles) are done.
-On the chord, it matches the floating-point version to 65 dB SQNR on the quietest frame.
+against. The decimator (17-bit output), filter bank (18-bit), FFT (24-bit, 18-bit twiddles), power (36-bit)
+and detectors (36-bit, 45-bit for smoothing) are done.
+On the chord, the FFT matches the floating-point version to 65 dB SQNR on the quietest frame.
 
 | Block | Floating point | Fixed point | RTL |
 |---|---|---|---|
 | Decimator | done | done | |
 | Filter bank | done | done | |
 | FFT | done | done | |
-| Power | done | next | |
-| Detectors (live, smoothed, peak hold) | done | next | |
+| Power | done | done | |
+| Detectors (live, smoothed, peak hold) | done | done | |
 | Log (dB) | plots only | next | |
 
-Full-scale overflow tests are done. Next up: fixed-point power, detectors and log, then RTL.
+Full-scale overflow tests are done. Next up: fixed-point log, then RTL.
 
 ## Layout
 
@@ -146,11 +147,12 @@ which keeps three values per bin. All six strings show a peak in every mode.
 ## Fixed-point model
 
 The bit-accurate model the SystemVerilog will be checked against is in [model/fixed.py](model/fixed.py),
-with the number formats and rounding in [model/fl_to_fx.py](model/fl_to_fx.py). The decimator, filter
-bank and FFT are done.
+with the number formats and rounding in [model/fl_to_fx.py](model/fl_to_fx.py). Everything up to
+the detectors is done.
 
 Every block computes at full width, then rounds once (half to even) and saturates. In the FFT, that
-happens at the output of each butterfly stage.
+happens at the output of each butterfly stage. The one exception is the smoothing filter, described under
+[Detectors](#detectors).
 
 ### Word sizes
 
@@ -161,6 +163,9 @@ Formats are signed. "18 / 15" means 18 bits in total, 15 of them after the binar
 | Decimator | 16 / 15 | 18 / 17 | 129 | 34 / 32 | 17 / 15 |
 | Filter bank | 17 / 15 | 18 / 15 (stores h × 4096) | 16384 | 34 / 30 | 18 / 15 |
 | FFT | 18 / 15 | 18 / 16 twiddles | 2048 complex | 44 bits | 24 / 11 (real and imaginary) |
+| Power | 24 / 11 | | | 48 / 22 | 36 / 11 |
+| Live, peak hold | 36 / 11 | | | | 36 / 11 |
+| Smoothed | 36 / 11 | shift by 2 | | | 45 / 20 |
 
 The full-width results for the decimator and filter bank are the smallest accumulators that hold the
 worst-case input with these coefficients. The FFT's is a 25-bit difference times an 18-bit twiddle,
@@ -205,11 +210,42 @@ shrinks. Nothing saturates on this chord.
 
 ![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error.png)
 
-Run the FFT comparison with:
+Run the whole chain and show the plots with:
 
 ```bash
 .venv/bin/python -m model.fixed
 ```
+
+### Detectors
+
+Power is re² + im², rounded to 36 bits. `ram_det_f` then keeps three values per bin, compared here with the
+floating-point detectors on the chord. SQNR is over all 2048 bins of each frame.
+
+| Detector | Stored as | SQNR over the nine frames |
+|---|---|---|
+| Live | 36 / 11 | 81.8 to 88.4 dB |
+| Smoothed | 45 / 20 | 84.7 to 85.9 dB |
+| Peak hold | 36 / 11 | 84.7 dB |
+
+**Why smoothing is wider:** the update is y += (x − y) >> 2, and the shift throws away the low bits of the
+difference. With only 11 fraction bits, a rising value stops up to 3 steps short of its target. Nine extra
+fraction bits shrink that to 3/512 of a step, so it rounds to the exact value. 45 bits also fits 7-series
+block RAM with nothing wasted: at 2048 deep, that is two 18-bit columns and one 9-bit column.
+
+The fixed-point lines drop out near −15 dB because that is the smallest power 11 fraction bits can hold.
+Smoothing has more bits, but its input has the same limit.
+
+**Live**
+
+![Live detector over nine frames, floating and fixed point](docs/images/fixed_detector_live.png)
+
+**Smoothed**
+
+![Smoothed detector over nine frames, floating and fixed point](docs/images/fixed_detector_smoothed.png)
+
+**Peak hold**
+
+![Peak-hold detector over nine frames, floating and fixed point](docs/images/fixed_detector_peak.png)
 
 ### Full-scale inputs
 
