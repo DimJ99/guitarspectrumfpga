@@ -6,7 +6,7 @@ import model.chord as cp
 import math as math
 import model.mode as fm
 import model.fl_to_fx as cov
-
+import bisect
 
 # ----------------------------------------------------------------------
 # Plotting
@@ -317,6 +317,48 @@ def plot_detectors(history, history_f, q, col=0, fs=12000.0, N=4096, max_freq=50
     plt.show()
 
 
+def plot_log(history_log, col=0, fs=12000.0, N=4096, max_freq=500.0):
+    """Final fixed-point dB output. 0 dB = full-scale sine. col as in plot_detectors."""
+    names = ["Live", "Smoothed", "Peak hold"]
+    fx_db = np.asarray(history_log)[:, :, col] / 2.0**8
+    freqs = np.arange(N // 2) * fs / N
+    fig, axes = plt.subplots(3, 3, figsize=(14, 9), sharex=True, sharey=True)
+    for i, ax in enumerate(axes.flat[:len(fx_db)]):
+        ax.plot(freqs, fx_db[i], color="#d95f02", lw=1.2)
+        ax.set_title(f"Frame {i} (t ≈ {i * N / fs:.2f}s)", fontsize=10)
+        ax.set_xlim(0, max_freq)
+        ax.set_ylim(-132, 0)
+        ax.grid(True, ls=":", alpha=0.6)
+    fig.suptitle(f"Log output: {names[col]}", fontweight="bold")
+    fig.supxlabel("Frequency (Hz)")
+    fig.supylabel("Level (dBFS)")
+    plt.tight_layout()
+    plt.show()
+
+
+def plot_log_error(history_f, history_log):
+    """Error of the log stage alone: its output minus the exact log of the same fixed-point input."""
+    names = ["Live", "Smoothed", "Peak hold"]
+    colors = ["#2b5c8f", "#d95f02", "#2a9d6f"]
+    fig, axes = plt.subplots(3, 1, figsize=(10, 7.5), sharex=True, sharey=True)
+    for col, ax in enumerate(axes):
+        q = cov.SMOOTH if col == 1 else cov.POWER
+        v = np.asarray(history_f)[:, :, col].ravel()
+        out = np.asarray(history_log)[:, :, col].ravel()[v > 0] / 2.0**8
+        exact = 10 * np.log10(v[v > 0] / 2.0**(q.frac + 22))
+        err = out - exact
+        ax.plot(exact, err, ".", color=colors[col], ms=2.5, alpha=0.5)
+        ax.set_title(f"{names[col]} (max |error| {np.max(np.abs(err)):.4f} dB)", fontsize=10, loc="left")
+        ax.spines["top"].set_visible(False)
+        ax.spines["right"].set_visible(False)
+        ax.grid(True, ls=":", alpha=0.6)
+    fig.suptitle("Log stage error", fontweight="bold")
+    fig.supxlabel("Input level (dBFS)")
+    fig.supylabel("Error (dB)")
+    plt.tight_layout()
+    plt.show()
+
+
 # ----------------------------------------------------------------------
 # Fixed-point blocks
 # ----------------------------------------------------------------------
@@ -450,7 +492,50 @@ def ram_det_f(pwr, k, ram, reset=False):
     ram[:, 2] = np.maximum(x, ram[:, 2])
     return ram
 
-# def log()
+
+def _shift_to_8_frac(low: int, top_bit: int) -> int:
+    delta = top_bit - 8
+    if delta > 0:
+        return low >> delta
+    if delta < 0:
+        return low << (-delta)
+    return low
+
+
+def log_one(v: int, q) -> int:
+    v = int(v)
+    if v <= 0:
+        return -32768
+
+    top_bit = v.bit_length() - 1
+    highest = 1 << top_bit
+    low = v - highest
+
+    frac8 = _shift_to_8_frac(low, top_bit)
+    log2_q = ((top_bit - q.frac - 22) << 14) + int(LOG2_FRAC_TABLE[frac8])
+    shift_total = (14 + 15) - 8
+    return (log2_q * 98642) >> shift_total
+
+
+def log_f(ram: np.ndarray) -> np.ndarray:
+    N, num = ram.shape
+    formats = [cov.POWER, cov.SMOOTH, cov.POWER]  # live, smoothed, peak hold
+    log_disp = np.zeros((N, num), dtype=np.int64)
+
+    for i in range(N):
+        for c in range(num):
+            log_disp[i, c] = log_one(int(ram[i, c]), formats[c])
+
+    return log_disp
+
+def build_log2_frac_table(addr_bits: int = 8, out_bits: int = 14) -> np.ndarray:
+    size = 1 << addr_bits
+    i = np.arange(size)
+    return np.rint(np.log2(1.0 + (i + 0.5) / size) * (1 << out_bits)).astype(np.int64)
+
+
+LOG2_FRAC_TABLE: np.ndarray = build_log2_frac_table()
+
 
 def main() -> None:
     e_major_freqs = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63]
@@ -484,6 +569,7 @@ def main() -> None:
     audio_f = downsample_f (raw, sample_rate = 48000,down=4)
     h = cov.to_fixed(h * N, cov.PFB_COEF)
     history_f = []
+    history_log = []
     fft_fx = []
     folded_output_f = pfb_fold_f(audio_f, h, N, L)
     for i in range(sets):
@@ -491,7 +577,9 @@ def main() -> None:
         fft_out_f = manual_fft_dif_f(frame_f)
         fft_fx.append(fft_out_f[0])
         pwr_f = power_f(fft_out_f) 
-        ram_det_f(pwr_f, 2, ram_f, reset=(i == 0))
+        ram_f = ram_det_f(pwr_f, 2, ram_f, reset=(i == 0))
+        log_out = log_f(ram_f) 
+        history_log.append(log_out)
         history_f.append(ram_f.copy())     
 
     fft_flt = np.array(fft_flt)
@@ -509,6 +597,10 @@ def main() -> None:
 
     for col in range(3):
         plot_detectors(history, history_f, cov.SMOOTH if col == 1 else cov.POWER, col)
+
+    for col in range(3):
+        plot_log(history_log, col)
+    plot_log_error(history_f, history_log)
 
 
 if __name__ == "__main__":

@@ -22,9 +22,9 @@ headphones out with under 2 ms of delay, and recording to a computer over USB.
 The floating-point Python model is complete: decimator, 4-tap polyphase filter bank, 4096-point FFT,
 power, and live/smoothed/peak-hold detectors, tested on sine waves and a simulated E major chord.
 
-I'm now converting it to a bit-accurate fixed-point model that the SystemVerilog will be checked
-against. The decimator (17-bit output), filter bank (18-bit), FFT (24-bit, 18-bit twiddles), power (36-bit)
-and detectors (36-bit, 45-bit for smoothing) are done.
+The bit-accurate fixed-point model that the SystemVerilog will be checked against now covers the whole
+chain too: decimator (17-bit output), filter bank (18-bit), FFT (24-bit, 18-bit twiddles), power (36-bit),
+detectors (36-bit, 45-bit for smoothing) and log (16-bit dB).
 On the chord, the FFT matches the floating-point version to 65 dB SQNR on the quietest frame.
 
 | Block | Floating point | Fixed point | RTL |
@@ -34,9 +34,9 @@ On the chord, the FFT matches the floating-point version to 65 dB SQNR on the qu
 | FFT | done | done | |
 | Power | done | done | |
 | Detectors (live, smoothed, peak hold) | done | done | |
-| Log (dB) | plots only | next | |
+| Log (dB) | plots only | done | |
 
-Full-scale overflow tests are done. Next up: fixed-point log, then RTL.
+Full-scale overflow tests are done. Next up: RTL.
 
 ## Layout
 
@@ -147,12 +147,12 @@ which keeps three values per bin. All six strings show a peak in every mode.
 ## Fixed-point model
 
 The bit-accurate model the SystemVerilog will be checked against is in [model/fixed.py](model/fixed.py),
-with the number formats and rounding in [model/fl_to_fx.py](model/fl_to_fx.py). Everything up to
-the detectors is done.
+with the number formats and rounding in [model/fl_to_fx.py](model/fl_to_fx.py). It covers
+the whole chain, from decimator to dB output.
 
 Every block computes at full width, then rounds once (half to even) and saturates. In the FFT, that
-happens at the output of each butterfly stage. The one exception is the smoothing filter, described under
-[Detectors](#detectors).
+happens at the output of each butterfly stage. The two exceptions are the smoothing filter, described
+under [Detectors](#detectors), and the [log](#log), which both drop the low bits instead of rounding.
 
 ### Word sizes
 
@@ -166,6 +166,7 @@ Each number format is written as total bits / fraction bits. All are signed unle
 | Power | 24 / 11 | – | – | 48 / 22 (unsigned) | 36 / 11 |
 | Live, peak hold | 36 / 11 | – | – | 36 / 11 | 36 / 11 |
 | Smoothed | 36 / 11 | none, shift by 2 | – | 46 / 20 | 45 / 20 |
+| Log | 36 / 11 (smoothed 45 / 20) | 14 / 14 table (unsigned), 18 / 15 for × 3.0103 | 256 | 39 / 29 | 16 / 8 |
 
 The full-width results for the decimator and filter bank are the smallest accumulators that hold the
 worst-case input with these coefficients. The FFT's is a 25-bit difference times an 18-bit twiddle,
@@ -252,6 +253,46 @@ Smoothing has more bits, but its input has the same limit.
 **Peak hold**
 
 ![Peak-hold detector over nine frames, floating and fixed point](docs/images/fixed_detector_peak.png)
+
+### Log
+
+`log_f` turns each detector value into dB, where 0 dB is a full-scale sine. It works in three steps:
+
+1. The position of the highest set bit gives the whole part of log2.
+2. The next 8 bits look up the fractional part in a 256-entry table.
+3. Multiplying by 3.0103 (10 × log10 2) converts log2 to dB.
+
+The output has 8 fraction bits, so one step is 0.004 dB. A power of zero has no log, so it outputs the
+lowest value, −128 dB.
+
+| Check | Result |
+|---|---|
+| Log stage alone, worst error | 0.012 dB |
+| Whole chain against floating point, bins above −60 dB | within 0.015 dB |
+| Whole chain against floating point, bins above −80 dB | within 0.085 dB |
+
+The first row compares the output with the exact log of the same fixed-point input, over thousands of
+values covering the full range of both input formats. The other two are on the chord, over all three
+detectors and nine frames.
+
+In the plots, the line drops to −128 dB wherever the power rounded to zero. The smallest
+nonzero power is −99.3 dB. Smoothing reaches lower because it keeps more fraction bits.
+
+**Live**
+
+![Live log output in dB over nine frames](docs/images/fixed_log_live.png)
+
+**Smoothed**
+
+![Smoothed log output in dB over nine frames](docs/images/fixed_log_smoothed.png)
+
+**Peak hold**
+
+![Peak-hold log output in dB over nine frames](docs/images/fixed_log_peak.png)
+
+**Error of the log stage alone**
+
+![Log stage error in dB against input level, within 0.012 dB for all three detectors](docs/images/fixed_log_error.png)
 
 ### Full-scale inputs
 
