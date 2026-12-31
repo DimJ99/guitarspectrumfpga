@@ -156,16 +156,16 @@ happens at the output of each butterfly stage. The one exception is the smoothin
 
 ### Word sizes
 
-Formats are signed. "18 / 15" means 18 bits in total, 15 of them after the binary point.
+Each number format is written as total bits / fraction bits. All are signed unless noted.
 
 | Block | Input | Coefficients | Coefficient count | Full-width result | Output |
 |---|---|---|---|---|---|
 | Decimator | 16 / 15 | 18 / 17 | 129 | 34 / 32 | 17 / 15 |
 | Filter bank | 17 / 15 | 18 / 15 (stores h × 4096) | 16384 | 34 / 30 | 18 / 15 |
-| FFT | 18 / 15 | 18 / 16 twiddles | 2048 complex | 44 bits | 24 / 11 (real and imaginary) |
-| Power | 24 / 11 | | | 48 / 22 | 36 / 11 |
-| Live, peak hold | 36 / 11 | | | | 36 / 11 |
-| Smoothed | 36 / 11 | shift by 2 | | | 45 / 20 |
+| FFT | 18 / 15 | 18 / 16 twiddles | 2048 complex | 44 / 31 (28 by the last stage) | 24 / 11 (real and imaginary) |
+| Power | 24 / 11 | – | – | 48 / 22 (unsigned) | 36 / 11 |
+| Live, peak hold | 36 / 11 | – | – | 36 / 11 | 36 / 11 |
+| Smoothed | 36 / 11 | none, shift by 2 | – | 46 / 20 | 45 / 20 |
 
 The full-width results for the decimator and filter bank are the smallest accumulators that hold the
 worst-case input with these coefficients. The FFT's is a 25-bit difference times an 18-bit twiddle,
@@ -206,7 +206,13 @@ shrinks. Nothing saturates on this chord.
 
 ![Filter bank output in floating and fixed point overlaid, with the error in LSBs below](docs/images/fixed_pfb.png)
 
-**FFT** (quietest frame; where the fixed-point line drops off the bottom, that bin rounded to exactly zero)
+**FFT** (where the fixed-point line drops off the bottom, that bin rounded to exactly zero)
+
+Frame 0, the loudest:
+
+![Frame 0 FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error_frame0.png)
+
+Frame 8, the quietest:
 
 ![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error.png)
 
