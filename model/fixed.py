@@ -165,7 +165,7 @@ def plot_fixed_fft_grid(
         if frames_flt:
             ax.plot(freqs, frames_flt[i], color="#2b5c8f", linewidth=2.6, alpha=0.5, label="Float")
         ax.plot(freqs, frames_fx[i], color="#d95f02", linewidth=1.2, label="Fixed")
-        ax.set_title(f"Frame {idx} (t ≈ {idx * (n_fft / fs):.2f}s)", fontsize=10)
+        ax.set_title(f"Frame {idx} (t ≈ {idx * (n_fft / 4 / fs):.2f}s)", fontsize=10)
         ax.set_xlim(freqs[0], freqs[-1])
         ax.set_ylim(y_min, y_max)
         ax.spines["top"].set_visible(False)
@@ -301,11 +301,11 @@ def plot_detectors(history, history_f, q, col=0, fs=12000.0, N=4096, max_freq=50
     fx = np.asarray(history_f, dtype=float)[:, :, col] / 2.0**q.frac * 64   # 8**2, power is squared
     freqs = np.arange(N // 2) * fs / N
     fig, axes = plt.subplots(3, 3, figsize=(14, 9), sharex=True, sharey=True)
-    for i, ax in enumerate(axes.flat[:len(flt)]):
+    for ax, i in zip(axes.flat, np.linspace(0, len(flt) - 1, 9, dtype=int)):
         sqnr = 10 * np.log10(np.sum(flt[i]**2) / max(np.sum((flt[i] - fx[i])**2), 1e-30))
         ax.plot(freqs, 10 * np.log10(flt[i] + 1e-12), color="#2b5c8f", lw=2, alpha=0.6, label="Float")
         ax.plot(freqs, 10 * np.log10(fx[i] + 1e-12), color="#d95f02", lw=1.2, ls="--", label="Fixed")
-        ax.set_title(f"Frame {i} (SQNR {sqnr:.1f} dB)", fontsize=10)
+        ax.set_title(f"Frame {i}, t ≈ {i * N / 4 / fs:.2f}s (SQNR {sqnr:.1f} dB)", fontsize=10)
         ax.set_xlim(0, max_freq)
         ax.set_ylim(-40, 65)
         ax.grid(True, ls=":", alpha=0.6)
@@ -323,9 +323,9 @@ def plot_log(history_log, col=0, fs=12000.0, N=4096, max_freq=500.0):
     fx_db = np.asarray(history_log)[:, :, col] / 2.0**8
     freqs = np.arange(N // 2) * fs / N
     fig, axes = plt.subplots(3, 3, figsize=(14, 9), sharex=True, sharey=True)
-    for i, ax in enumerate(axes.flat[:len(fx_db)]):
+    for ax, i in zip(axes.flat, np.linspace(0, len(fx_db) - 1, 9, dtype=int)):
         ax.plot(freqs, fx_db[i], color="#d95f02", lw=1.2)
-        ax.set_title(f"Frame {i} (t ≈ {i * N / fs:.2f}s)", fontsize=10)
+        ax.set_title(f"Frame {i} (t ≈ {i * N / 4 / fs:.2f}s)", fontsize=10)
         ax.set_xlim(0, max_freq)
         ax.set_ylim(-132, 0)
         ax.grid(True, ls=":", alpha=0.6)
@@ -365,9 +365,9 @@ def plot_log_error(history_f, history_log):
 
 
 def pfb_fold_f(x, h, N, FL):
-    total = np.zeros((((len(x) - FL) // N) + 1, N), dtype=np.int64)
-    for i in range(((len(x) - FL) // N) + 1):
-        bank = x[i*N : FL + i*N]
+    total = np.zeros((((len(x) - FL) // (N // 4)) + 1, N), dtype=np.int64)
+    for i in range(((len(x) - FL) // (N // 4)) + 1):
+        bank = x[i*(N // 4) : FL + i*(N // 4)]
         bank = np.int64(bank) * h
         for k in range(FL // N):
             total[i] += bank[k*N : (k+1)*N]
@@ -562,7 +562,7 @@ def main() -> None:
         fft_out = fm.manual_fft_dif(frame)
         fft_flt.append(fft_out[0])
         pwr = fm.power(fft_out) 
-        fm.ram_det(pwr, 2, ram, reset=(i == 0))
+        fm.ram_det(pwr, 4, ram, reset=(i == 0))
         history.append(ram.copy())     
 
     
@@ -577,7 +577,7 @@ def main() -> None:
         fft_out_f = manual_fft_dif_f(frame_f)
         fft_fx.append(fft_out_f[0])
         pwr_f = power_f(fft_out_f) 
-        ram_f = ram_det_f(pwr_f, 2, ram_f, reset=(i == 0))
+        ram_f = ram_det_f(pwr_f, 4, ram_f, reset=(i == 0))
         log_out = log_f(ram_f) 
         history_log.append(log_out)
         history_f.append(ram_f.copy())     

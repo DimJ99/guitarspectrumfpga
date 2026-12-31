@@ -42,7 +42,8 @@ Full-scale overflow tests are done. Next up: RTL.
 
 ```
 model/      Python reference model (float, then fixed point) + model/test_*.py
-rtl/        SystemVerilog. *_pkg.sv files are compiled first.
+rtl/        SystemVerilog blocks. Compile order: *_pkg.sv, then *_if.sv, then the rest
+  if/              interfaces, one per file, named <name>_if.sv
 tb/         cocotb testbenches, one tb/test_<block>.py per block (copy tb/_template.py)
 tools/      shared tooling (no design logic):
   runner.py        build + run a cocotb test from pytest (Verilator or Icarus)
@@ -73,13 +74,25 @@ reference for the [fixed-point model](#fixed-point-model).
 
 The filter bank uses P = 4, so each of the 4096 branches is a 4-tap FIR: every FFT input sample is the
 sum of four coefficient × sample products, taken 4096 samples apart. Each output frame therefore spans
-16384 input samples (1.37 s) and a new one starts every 4096 (0.34 s).
+16384 input samples (1.37 s) and a new one starts every 1024 (0.085 s).
 
 `generate_chord` is in [model/chord.py](model/chord.py). Run the FFT comparison with:
 
 ```bash
 .venv/bin/python -m model.mode
 ```
+
+### Overlapping frames
+
+The first version started a frame every 4096 samples, so the display updated only 3 times a second and
+felt sluggish. Frames now overlap by 75%: one every 1024 samples, about 12 updates a second. Each still
+covers 16384 samples, so the filter and resolution are unchanged. The smoothing shift went from 2 to 4 to
+settle in about the same time.
+
+Overlap doesn't make notes sharper in time: a new note still takes a moment to build up. Fewer taps would
+react faster but leak more between notes, so after comparing both I kept 4.
+
+![Level of the 207.65 Hz string over time, with 9 points before the change and 33 after](docs/images/overlap_comparison.png)
 
 ### Test chord
 
@@ -129,20 +142,20 @@ tall because the axis runs from about −120 to −97 dB.
 
 ### Detector modes
 
-The chord produces nine frames, one every 0.34 s. Each is run through `manual_fft_dif` and `ram_det`,
-which keeps three values per bin. All six strings show a peak in every mode.
+The chord produces 33 frames, one every 0.085 s. Each is run through `manual_fft_dif` and `ram_det`,
+which keeps three values per bin. The plots show every fourth frame. All six strings show a peak in every mode.
 
 **Live:** the current frame only, so the peaks fall as the strings decay.
 
-![Live detector output over nine frames](docs/images/detector_live.png)
+![Live detector output, every fourth frame](docs/images/detector_live.png)
 
-**Smoothed:** exponential moving average, y += (x − y) / 4. The divide is a 2-bit shift in hardware.
+**Smoothed:** exponential moving average, y += (x − y) / 16. The divide is a 4-bit shift in hardware.
 
-![Smoothed detector output over nine frames](docs/images/detector_ema.png)
+![Smoothed detector output, every fourth frame](docs/images/detector_ema.png)
 
 **Peak hold:** the largest value seen so far in each bin.
 
-![Peak-hold detector output over nine frames](docs/images/detector_peak.png)
+![Peak-hold detector output, every fourth frame](docs/images/detector_peak.png)
 
 ## Fixed-point model
 
@@ -165,7 +178,7 @@ Each number format is written as total bits / fraction bits. All are signed unle
 | FFT | 18 / 15 | 18 / 16 twiddles | 2048 complex | 44 / 31 (28 by the last stage) | 24 / 11 (real and imaginary) |
 | Power | 24 / 11 | – | – | 48 / 22 (unsigned) | 36 / 11 |
 | Live, peak hold | 36 / 11 | – | – | 36 / 11 | 36 / 11 |
-| Smoothed | 36 / 11 | none, shift by 2 | – | 46 / 20 | 45 / 20 |
+| Smoothed | 36 / 11 | none, shift by 4 | – | 46 / 20 | 45 / 20 |
 | Log | 36 / 11 (smoothed 45 / 20) | 14 / 14 table (unsigned), 18 / 15 for × 3.0103 | 256 | 39 / 29 | 16 / 8 |
 
 The full-width results for the decimator and filter bank are the smallest accumulators that hold the
@@ -186,7 +199,7 @@ SQNR is signal power over error power, against the floating-point model. The fil
 include the error of the blocks before them, except that their floating-point reference starts from
 decimator output rounded to 16 bits.
 
-| Block output | SQNR, loudest frame (0) | SQNR, quietest frame (8) |
+| Block output | SQNR, loudest frame (0) | SQNR, quietest frame (32) |
 |---|---|---|
 | Filter bank | 79.1 dB | 68.2 dB |
 | FFT | 77.6 dB | 65.2 dB |
@@ -197,7 +210,7 @@ the FFT's quietest frame is 63.3 dB.
 SQNR falls as the strings decay because the rounding error stays about the same size while the signal
 shrinks. Nothing saturates on this chord.
 
-![SQNR of the filter bank and FFT outputs over the nine chord frames](docs/images/fixed_sqnr.png)
+![SQNR of the filter bank and FFT outputs over the 33 chord frames](docs/images/fixed_sqnr.png)
 
 **Decimator**
 
@@ -213,9 +226,9 @@ Frame 0, the loudest:
 
 ![Frame 0 FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error_frame0.png)
 
-Frame 8, the quietest:
+Frame 32, the quietest:
 
-![FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error.png)
+![Frame 32 FFT spectrum in floating and fixed point overlaid, with the complex error per bin below](docs/images/fixed_fft_error.png)
 
 Run the whole chain and show the plots with:
 
@@ -228,15 +241,15 @@ Run the whole chain and show the plots with:
 Power is re² + im², rounded to 36 bits. `ram_det_f` then keeps three values per bin, compared here with the
 floating-point detectors on the chord. SQNR is over all 2048 bins of each frame.
 
-| Detector | Stored as | SQNR over the nine frames |
+| Detector | Stored as | SQNR over the 33 frames |
 |---|---|---|
-| Live | 36 / 11 | 81.8 to 88.4 dB |
-| Smoothed | 45 / 20 | 84.7 to 85.9 dB |
-| Peak hold | 36 / 11 | 84.7 dB |
+| Live | 36 / 11 | 80.9 to 89.5 dB |
+| Smoothed | 45 / 20 | 84.7 to 86.0 dB |
+| Peak hold | 36 / 11 | 84.7 to 84.8 dB |
 
-**Why smoothing is wider:** the update is y += (x − y) >> 2, and the shift throws away the low bits of the
-difference. With only 11 fraction bits, a rising value stops up to 3 steps short of its target. Nine extra
-fraction bits shrink that to 3/512 of a step, so it rounds to the exact value. 45 bits also fits 7-series
+**Why smoothing is wider:** the update is y += (x − y) >> 4, and the shift throws away the low bits of the
+difference. With only 11 fraction bits, a rising value stops up to 15 steps short of its target. Nine extra
+fraction bits shrink that to 15/512 of a step, so it rounds to the exact value. 45 bits also fits 7-series
 block RAM with nothing wasted: at 2048 deep, that is two 18-bit columns and one 9-bit column.
 
 The fixed-point lines drop out near −15 dB because that is the smallest power 11 fraction bits can hold.
@@ -244,15 +257,15 @@ Smoothing has more bits, but its input has the same limit.
 
 **Live**
 
-![Live detector over nine frames, floating and fixed point](docs/images/fixed_detector_live.png)
+![Live detector, every fourth frame, floating and fixed point](docs/images/fixed_detector_live.png)
 
 **Smoothed**
 
-![Smoothed detector over nine frames, floating and fixed point](docs/images/fixed_detector_smoothed.png)
+![Smoothed detector, every fourth frame, floating and fixed point](docs/images/fixed_detector_smoothed.png)
 
 **Peak hold**
 
-![Peak-hold detector over nine frames, floating and fixed point](docs/images/fixed_detector_peak.png)
+![Peak-hold detector, every fourth frame, floating and fixed point](docs/images/fixed_detector_peak.png)
 
 ### Log
 
@@ -268,27 +281,27 @@ lowest value, −128 dB.
 | Check | Result |
 |---|---|
 | Log stage alone, worst error | 0.012 dB |
-| Whole chain against floating point, bins above −60 dB | within 0.015 dB |
+| Whole chain against floating point, bins above −60 dB | within 0.017 dB |
 | Whole chain against floating point, bins above −80 dB | within 0.085 dB |
 
 The first row compares the output with the exact log of the same fixed-point input, over thousands of
 values covering the full range of both input formats. The other two are on the chord, over all three
-detectors and nine frames.
+detectors and all 33 frames.
 
 In the plots, the line drops to −128 dB wherever the power rounded to zero. The smallest
 nonzero power is −99.3 dB. Smoothing reaches lower because it keeps more fraction bits.
 
 **Live**
 
-![Live log output in dB over nine frames](docs/images/fixed_log_live.png)
+![Live log output in dB, every fourth frame](docs/images/fixed_log_live.png)
 
 **Smoothed**
 
-![Smoothed log output in dB over nine frames](docs/images/fixed_log_smoothed.png)
+![Smoothed log output in dB, every fourth frame](docs/images/fixed_log_smoothed.png)
 
 **Peak hold**
 
-![Peak-hold log output in dB over nine frames](docs/images/fixed_log_peak.png)
+![Peak-hold log output in dB, every fourth frame](docs/images/fixed_log_peak.png)
 
 **Error of the log stage alone**
 

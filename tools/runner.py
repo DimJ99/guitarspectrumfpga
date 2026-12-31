@@ -33,9 +33,13 @@ BUILD = ROOT / "build" / "sim"
 
 
 def rtl_sources(directory: Path = RTL) -> list[Path]:
-    """All .sv/.v files under rtl/, packages (*_pkg.sv) first so imports resolve."""
+    """All .sv/.v files under rtl/, ordered packages (*_pkg), interfaces (*_if), then the rest."""
     files = sorted(p for ext in ("*.sv", "*.v") for p in directory.rglob(ext))
-    return sorted(files, key=lambda p: (not p.stem.endswith("_pkg"), str(p)))
+
+    def rank(p: Path) -> int:
+        return 0 if p.stem.endswith("_pkg") else 1 if p.stem.endswith("_if") else 2
+
+    return sorted(files, key=lambda p: (rank(p), str(p)))
 
 
 def run(toplevel: str, test_module: str, *, sources=None, parameters: dict | None = None,

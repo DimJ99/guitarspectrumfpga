@@ -26,11 +26,12 @@ proc find_rtl {dir} {
     foreach d [glob -nocomplain -directory $dir -type d *] { set out [concat $out [find_rtl $d]] }
     return $out
 }
-# packages (*_pkg.sv) first
+# packages (*_pkg.sv) first, then interfaces (*_if.sv), then the rest
 set all  [lsort [find_rtl [file join $root rtl]]]
 set pkgs [lsearch -all -inline -regexp $all {_pkg\.s?v$}]
-set rest [lsearch -all -inline -not -regexp $all {_pkg\.s?v$}]
-set srcs [concat $pkgs $rest]
+set ifs  [lsearch -all -inline -regexp $all {_if\.s?v$}]
+set rest [lsearch -all -inline -not -regexp $all {_(pkg|if)\.s?v$}]
+set srcs [concat $pkgs $ifs $rest]
 if {[llength $srcs] == 0} { puts "ERROR: no RTL under $root/rtl"; exit 1 }
 
 foreach f $srcs {
@@ -70,6 +71,7 @@ if {$do_impl} {
 
 set path [get_timing_paths -delay_type max -max_paths 1]
 set wns  [expr {[llength $path] ? [get_property SLACK $path] : "n/a"}]
+if {$wns eq ""} { set wns "n/a" }  ;# only unconstrained paths, e.g. a single register
 set fmax [expr {$wns ne "n/a" ? [format %.1f [expr {1000.0 / ($period - $wns)}]] : "n/a"}]
 set target [format %.1f [expr {1000.0 / $period}]]
 

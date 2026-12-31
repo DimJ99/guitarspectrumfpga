@@ -33,7 +33,9 @@ PART     := $(strip $(PART))
 CLK      := $(strip $(CLK))
 PERIOD   := $(strip $(PERIOD))
 RTL_ALL  := $(shell find rtl \( -name '*.sv' -o -name '*.v' \) 2>/dev/null | sort)
-RTL      := $(filter %_pkg.sv,$(RTL_ALL)) $(filter-out %_pkg.sv,$(RTL_ALL))
+# compile order: packages, then interfaces, then everything else
+RTL      := $(filter %_pkg.sv,$(RTL_ALL)) $(filter %_if.sv,$(RTL_ALL)) \
+            $(filter-out %_pkg.sv %_if.sv,$(RTL_ALL))
 GEN_TAG  := $(if $(strip $(GENERICS)),_$(subst =,,$(subst $() ,_,$(strip $(GENERICS)))))
 VIV_OUT  := build/vivado/$(TOP)$(GEN_TAG)
 PYSRC    := tools model tb

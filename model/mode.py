@@ -11,12 +11,12 @@ def kaiserf(L, beta, fc):
     return h
 
 def pfb_fold(x, h, N, FL):
-    total = np.zeros((((len(x) - FL) // N) + 1, N))
-    for i in range(((len(x) - FL) // N) + 1):
-        bank = x[i*N : FL + i*N]
+    total = np.zeros((((len(x) - FL) // (N // 4)) + 1, N))
+    for i in range(((len(x) - FL) // (N // 4)) + 1):
+        bank = x[i*N // 4 : FL + i*N // 4]
         bank = bank * h
         for k in range(FL // N):
-            total[i] += bank[k*N : (k+1)*N]
+            total[i] += bank[k*N  : (k+1)*N         ]
             
     return total
 
@@ -181,7 +181,7 @@ def plot_detector_grids(
             spec_db = all_db[frame_idx, :, mode_idx]
 
             ax.plot(freqs, spec_db, color=colors[mode_idx], linewidth=1.2)
-            ax.set_title(f"Frame {frame_idx} (t ≈ {frame_idx * (4096 / fs_eff):.2f}s)", fontsize=10)
+            ax.set_title(f"Frame {frame_idx} (t ≈ {frame_idx * (1024 / fs_eff):.2f}s)", fontsize=10)
             ax.set_xlim(0, max_freq)
             ax.set_ylim(y_min, y_max)
             ax.grid(True, linestyle=":", alpha=0.6)
