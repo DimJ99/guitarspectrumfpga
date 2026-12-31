@@ -294,6 +294,11 @@ nonzero power is −99.3 dB. Smoothing reaches lower because it keeps more fract
 
 ![Log stage error in dB against input level, within 0.012 dB for all three detectors](docs/images/fixed_log_error.png)
 
+Below about −72 dB, every live and peak-hold error is at or above zero. Those powers are under 512, so the 8 bits
+after the leading 1 hold the whole number and nothing is cut off. The table stores the log at the middle
+of each step, so an input exactly at the start of a step reads slightly high, by less than 0.01 dB.
+Smoothed does the same below about −99 dB, because its 9 extra fraction bits move that point 27 dB lower.
+
 ### Full-scale inputs
 
 Inputs at the 16-bit limit, to see what saturates. The decimator output was 16 bits at first and is now
