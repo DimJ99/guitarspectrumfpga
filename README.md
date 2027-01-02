@@ -23,7 +23,7 @@ headphones out with under 2 ms of delay, and recording to a computer over USB.
 https://github.com/user-attachments/assets/1a3606be-bf4c-404d-80be-af993ef09534
 
 
-
+Fixed-Point Model Display My take on Ignominious and Pale by Necrophagist
 
 
 ## Status
