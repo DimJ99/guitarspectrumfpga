@@ -19,7 +19,10 @@ headphones out with under 2 ms of delay, and recording to a computer over USB.
 
 
 
-https://github.com/user-attachments/assets/dfbcdd64-4d9b-48bf-976b-9c4713364ca2
+
+https://github.com/user-attachments/assets/1a3606be-bf4c-404d-80be-af993ef09534
+
+
 
 
 
