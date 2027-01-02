@@ -67,6 +67,8 @@ rtl/        SystemVerilog blocks. Compile order: *_pkg.sv, then *_if.sv, then th
   rom/             ROM contents for $readmemh, written by `make mem`
 tb/         cocotb testbenches, one tb/test_<block>.py per block (copy tb/_template.py)
 tools/      shared tooling (no design logic):
+  live_viewing.py  run a WAV file through the fixed-point model -> build/clip.wav, build/frames.npy
+  viewer.py        play that clip and watch the bins move with it (python -m tools.viewer)
   runner.py        build + run a cocotb test from pytest (Verilator or Icarus)
   stream.py        valid/ready source/sink drivers with random bubbles/backpressure,
                    clock_reset() (250 MHz default)

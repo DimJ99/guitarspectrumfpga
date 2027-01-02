@@ -4,3 +4,5 @@ matplotlib>=3.8
 cocotb>=2.0,<3
 pytest>=8
 ruff>=0.5
+pyqtgraph>=0.13
+PySide6-Essentials>=6.6   # window for tools/viewer.py
