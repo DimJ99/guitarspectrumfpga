@@ -33,7 +33,7 @@ On the chord, the FFT matches the floating-point version to 65 dB SQNR on the qu
 | Decimator | done | done | matches the model, meets 100 MHz |
 | Filter bank | done | done | |
 | FFT | done | done | |
-| Power | done | done | |
+| Power | done | done | matches the model, meets 100 MHz |
 | Detectors (live, smoothed, peak hold) | done | done | |
 | Log (dB) | plots only | done | |
 
@@ -361,8 +361,9 @@ better meets the 100 MHz needed to move on. See the [plan](#plan).
 
 | Module | WNS (ns) | fmax (MHz) | 100 MHz | 250 MHz | Logic levels | LUT | FF | DSP | BRAM | From |
 |---|---|---|---|---|---|---|---|---|---|---|
-| `decimator` | −3.799 | 128 | yes | no | 20 | 169 | 65 | 1 | 1 | synthesis |
-| `narrow` (TOTAL_i=42 FRAC_I=32 TOTAL_f=17 FRAC_F=15) | −4.493 | 118 | yes | no | 20 | 109 | 0 | 0 | 0 | synthesis |
+| `decimator` | −2.435 | 155 | yes | no | 12 | 104 | 65 | 1 | 1 | synthesis |
+| `narrow` (TOTAL_i=42 FRAC_I=32 TOTAL_f=17 FRAC_F=15) | −3.129 | 140 | yes | no | 12 | 44 | 0 | 0 | 0 | synthesis |
+| `power` | −3.188 | 139 | yes | no | 13 | 94 | 122 | 4 | 0 | synthesis |
 | `cmult` | not written yet | | | | | | | | | |
 | `delay_line` | not written yet | | | | | | | | | |
 | `detector` | not written yet | | | | | | | | | |
@@ -370,7 +371,6 @@ better meets the 100 MHz needed to move on. See the [plan](#plan).
 | `fft_stage` | not written yet | | | | | | | | | |
 | `logdisp` | not written yet | | | | | | | | | |
 | `polyphase` | not written yet | | | | | | | | | |
-| `power` | not written yet | | | | | | | | | |
 | **Whole design** (`top`) | not written yet | | | | | | | | | |
 
 Each bar is one logged change, oldest at the top. Green meets 250 MHz, blue meets

@@ -2,3 +2,7 @@ date,module,params,stage,wns_ns,levels,lut,ff,dsp,bram36,bram18,note
 2027-01-01,decimator,,synth,-4.015,19,823,2175,1,0,0,"First version, samples in a shift register"
 2027-01-01,decimator,,synth,-3.799,20,169,65,1,0,2,Samples moved to a RAM
 2027-01-01,narrow,TOTAL_i=42 FRAC_I=32 TOTAL_f=17 FRAC_F=15,synth,-4.493,20,109,0,0,0,0,"First version, one combinational block"
+2027-01-01,power,,synth,-5.405,23,158,122,4,0,0,First version
+2027-01-01,narrow,TOTAL_i=42 FRAC_I=32 TOTAL_f=17 FRAC_F=15,synth,-3.129,12,44,0,0,0,0,"Saturation checks the top bits, no comparators"
+2027-01-01,power,,synth,-3.188,13,94,122,4,0,0,"Saturation checks the top bits, no comparators"
+2027-01-01,decimator,,synth,-2.435,12,104,65,1,0,2,"Saturation checks the top bits, no comparators"

@@ -21,8 +21,10 @@ module narrow #( parameter int signed FRAC_I = 16, parameter int signed TOTAL_i 
             rounded = x;
         end
 
-        y  = TOTAL_f'((rounded < min_val) ? min_val :
-                          (rounded > max_val) ? max_val : rounded);
+if ((&rounded[W-1:TOTAL_f-1]) || !(|rounded[W-1:TOTAL_f-1]))
+    y = rounded[TOTAL_f-1:0];
+else
+    y = rounded[W-1] ? min_val[TOTAL_f-1:0] : max_val[TOTAL_f-1:0];
     end
 endmodule
 
