@@ -1,3 +1,12 @@
+"""power.sv against power_f from the fixed-point model.
+
+Every test is the same four steps:
+    1. make a list of (re, im) inputs
+    2. ask the Python model what the outputs should be
+    3. play the inputs into the hardware and write down what comes out
+    4. compare the two lists
+"""
+
 import random
 
 import cocotb
@@ -5,140 +14,97 @@ import numpy as np
 from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge, ReadOnly, RisingEdge
 
-import model.chord as cp
+import model.fixed as mf
 from tools.runner import run
 
-SAMPLE_RATE = 48_000
-E_MAJOR_FREQS = [82.41, 123.47, 164.81, 207.65, 246.94, 329.63]
-N_FFT = 1024
-DRAIN = 20    # clocks to wait after the last input (the RTL needs 3)
-
-# ---- Copy these from spectrum_pkg ----
-FFT_OUT_F = 11
-POWER_F = 11
-
-# ---- Set these to match narrow.sv ----
-ROUND = True 
-SATURATE = True 
-Y_SIGNED = True 
+W = 24                                       # bits in re, and in im
+LO, HI = -(1 << (W - 1)), (1 << (W - 1)) - 1  # smallest and largest 24-bit values
 
 
-def width(dut):
-    """Bits in re (and in im). x is {re, im} packed together."""
-    return len(dut.x) // 2
+def golden(samples):
+    """Step 2. The right answers. No math in here, the model does it all."""
+    x = np.array(samples, dtype=np.int64).reshape(1, -1, 2)   # the shape power_f wants
+    return [int(y) for y in mf.power_f(x)[0]]
 
 
-def drive(dut, re, im):
-    """Pack re into the top half of x and im into the bottom half."""
-    w = width(dut)
-    mask = (1 << w) - 1
-    dut.x.value = ((re & mask) << w) | (im & mask)
+def pack(re, im):
+    """x is one 48-bit port, {re, im}: re in the top half, im in the bottom half.
 
+    The mask turns a negative Python int into its 24-bit two's complement pattern.
+    """
+    mask = (1 << W) - 1
+    return ((re & mask) << W) | (im & mask)
 
-def narrow(value, y_bits):
-    """Python copy of narrow.sv: drop fraction bits, then fit into y_bits."""
-    shift = 2 * FFT_OUT_F - POWER_F
-    if shift > 0:
-        if ROUND:
-            value += 1 << (shift - 1)
-        value >>= shift
-    else:
-        value <<= -shift
-    if SATURATE:
-        return min(value, (1 << (y_bits - Y_SIGNED)) - 1)
-    return value & ((1 << y_bits) - 1)
-
-
-def golden(samples, y_bits):
-    """What the RTL should output: one power value per (re, im) input."""
-    return [narrow(re * re + im * im, y_bits) for re, im in samples]
-
-
-# ---- Testbench ----
 
 async def monitor(dut, got):
-    """Save y on every clock where valido is high."""
+    """Runs in the background. Every clock, if valido is high, save y."""
     while True:
         await RisingEdge(dut.clk)
-        await ReadOnly()
+        await ReadOnly()                     # wait for the outputs to settle first
         if dut.valido.value == 1:
-            got.append(dut.y.value.to_unsigned())    # raw bits; power is never negative
+            got.append(dut.y.value.to_signed())
 
 
-async def check(dut, samples, gap=0):
-    """Reset, play the (re, im) pairs, compare every output with golden.
+async def check(dut, samples, gap_chance=0.0):
+    """Steps 2 to 4. gap_chance is how often to leave an idle clock between inputs."""
+    cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
 
-    gap is the number of idle clocks between inputs.
-    """
-    samples = [(int(re), int(im)) for re, im in samples]
-    dut.valid.value = 0
-    drive(dut, 0, 0)
+    # reset
     dut.nrst.value = 0
+    dut.valid.value = 0
+    dut.x.value = 0
     await ClockCycles(dut.clk, 3)
     await FallingEdge(dut.clk)
     dut.nrst.value = 1
 
+    # start listening before sending anything
     got = []
-    task = cocotb.start_soon(monitor(dut, got))
+    cocotb.start_soon(monitor(dut, got))
+
+    # Inputs change on the falling edge, halfway between the rising edges the
+    # hardware looks at, so there is never any doubt about which value it saw.
     for re, im in samples:
-        await FallingEdge(dut.clk)
-        drive(dut, re, im)
-        dut.valid.value = 1
-        if gap:
-            await FallingEdge(dut.clk)
+        while random.random() < gap_chance:
             dut.valid.value = 0
-            await ClockCycles(dut.clk, gap)
-    await FallingEdge(dut.clk)
+            dut.x.value = pack(random.randint(LO, HI), 0)   # junk it must ignore
+            await FallingEdge(dut.clk)
+        dut.valid.value = 1
+        dut.x.value = pack(re, im)
+        await FallingEdge(dut.clk)
     dut.valid.value = 0
-    await ClockCycles(dut.clk, DRAIN)
-    task.cancel()
+    await ClockCycles(dut.clk, 20)           # let the last ones come out
 
-    want = golden(samples, len(dut.y))
+    # compare: first how many, then each one
+    want = golden(samples)
     assert len(got) == len(want), f"got {len(got)} outputs, want {len(want)}"
-    for k, (g, w) in enumerate(zip(got, want)):
+    for k, (g, w) in enumerate(zip(got, want, strict=True)):
         assert g == w, f"output {k}, input {samples[k]}: got {g}, want {w}"
-
-
-def start(dut):
-    """Start the clock and return the smallest and largest input values."""
-    cocotb.start_soon(Clock(dut.clk, 10, "ns").start())
-    bits = width(dut)
-    return -(1 << (bits - 1)), (1 << (bits - 1)) - 1
-
-
-@cocotb.test()
-async def worst_case(dut):
-    """lo*lo + lo*lo is the largest output possible."""
-    lo, _ = start(dut)
-    await check(dut, [(lo, lo)])
 
 
 @cocotb.test()
 async def edge_cases(dut):
-    """Every pairing of the awkward values, so signs and zeros are covered."""
-    lo, hi = start(dut)
-    values = [lo, lo + 1, -1, 0, 1, hi - 1, hi]
+    """Every pair of awkward values: the limits, zero, and exact rounding ties.
+
+    32*32 = 1024 is exactly half of an output step (2**11), so 32 and 96 are ties.
+    LO with LO is the largest result possible, and it has to saturate.
+    """
+    values = [LO, LO + 1, -96, -32, -1, 0, 1, 32, 96, HI - 1, HI]
     await check(dut, [(re, im) for re in values for im in values])
 
 
 @cocotb.test()
-async def random_samples(dut):
-    lo, hi = start(dut)
-    samples = [(random.randint(lo, hi), random.randint(lo, hi)) for _ in range(600)]
-    await check(dut, samples)           # one input every clock
-    await check(dut, samples, gap=3)    # idle clocks between inputs
+async def back_to_back(dut):
+    """A new input on every clock, no gaps."""
+    await check(dut, [(random.randint(LO, HI), random.randint(LO, HI)) for _ in range(2000)])
 
 
 @cocotb.test()
-async def e_chord(dut):
-    """A realistic spectrum: FFT of the chord, scaled to fit the input width."""
-    _, hi = start(dut)
-    raw = cp.generate_chord(E_MAJOR_FREQS, sample_rate=SAMPLE_RATE)
-    raw = np.asarray(raw, dtype=float).ravel()[:N_FFT]
-    spec = np.fft.fft(raw)
-    spec = np.round(spec / np.abs(spec).max() * 0.9 * hi)
-    await check(dut, zip(spec.real, spec.imag))
+async def small_values_with_gaps(dut):
+    """Quiet bins, where rounding matters most, with idle clocks in between."""
+    await check(dut, [(random.randint(-300, 300), random.randint(-300, 300))
+                      for _ in range(2000)], gap_chance=0.3)
 
 
 def test_power():
-    run("power", __name__, parameters={})
+    """What pytest runs: build power.sv, then run the cocotb tests above on it."""
+    run("power", __name__)
