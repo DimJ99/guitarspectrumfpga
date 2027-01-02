@@ -21,7 +21,7 @@ TOPLEVEL = "my_block"  # SystemVerilog module name
 
 @cocotb.test()
 async def basic(dut):
-    await clock_reset(dut)  # 250 MHz clock on dut.clk, reset on dut.rst
+    await clock_reset(dut)  # 250 MHz clock on dut.clk, active-low reset on dut.nrst
 
     stimulus = []  # integer inputs, e.g. from your model in model/
     expected = []  # what your model says the block should output

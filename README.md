@@ -1,7 +1,7 @@
 # guitarspectrumfpga
 
 Guitar audio → decimate 48 → 12 kHz → polyphase filter bank → 4096-point R2²SDF FFT → dB,
-in SystemVerilog, verified bit for bit against a Python model, targeting 250 MHz in Vivado.
+in SystemVerilog, verified bit for bit against a Python model. 100 MHz first, then 250 MHz as the stretch goal.
 
 ## Goal
 
@@ -29,21 +29,33 @@ On the chord, the FFT matches the floating-point version to 65 dB SQNR on the qu
 
 | Block | Floating point | Fixed point | RTL |
 |---|---|---|---|
-| Decimator | done | done | |
+| Rounding and saturation (`narrow`, used by every block) | – | done | matches the model, meets 100 MHz |
+| Decimator | done | done | matches the model, meets 100 MHz |
 | Filter bank | done | done | |
 | FFT | done | done | |
 | Power | done | done | |
 | Detectors (live, smoothed, peak hold) | done | done | |
 | Log (dB) | plots only | done | |
 
-Full-scale overflow tests are done. Next up: RTL.
+Full-scale overflow tests are done. Next up: the rest of the RTL.
+
+## Plan
+
+1. **Write all the RTL.** The minimum for a module before I move on to the next:
+   - its output matches the fixed-point Python model bit for bit (the golden model test)
+   - it meets 100 MHz on its own
+
+   Modules can have more tests than that; these two are the ones that have to pass.
+2. **Connect the whole chain.** Same minimum: matches the model, meets 100 MHz.
+3. **Optimize for 250 MHz**, the stretch goal, one module at a time and then the whole design. Each fix is
+   logged under [Timing and area](#timing-and-area).
 
 ## Layout
 
 ```
 model/      Python reference model (float, then fixed point) + model/test_*.py
 rtl/        SystemVerilog blocks. Compile order: *_pkg.sv, then *_if.sv, then the rest
-  if/              interfaces, one per file, named <name>_if.sv
+  rom/             ROM contents for $readmemh, written by `make mem`
 tb/         cocotb testbenches, one tb/test_<block>.py per block (copy tb/_template.py)
 tools/      shared tooling (no design logic):
   runner.py        build + run a cocotb test from pytest (Verilator or Icarus)
@@ -339,6 +351,35 @@ left as is. At half level nothing clips.
 
 ![Largest value in each FFT stage relative to its range, for full-level and half-level DC](docs/images/fullscale_dc.png)
 
+## Timing and area
+
+Each module synthesized on its own for an Artix-7 (xc7a100t, speed grade -1). Every run uses a 4 ns clock
+(250 MHz, the stretch goal), so WNS (worst negative slack) of 0 or better meets 250 MHz, and −6 ns or
+better meets the 100 MHz needed to move on. See the [plan](#plan).
+
+<!-- timing:start (written by `make wns NOTE=...`, don't edit by hand) -->
+
+| Module | WNS (ns) | fmax (MHz) | 100 MHz | 250 MHz | Logic levels | LUT | FF | DSP | BRAM | From |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `decimator` | −3.799 | 128 | yes | no | 20 | 169 | 65 | 1 | 1 | synthesis |
+| `narrow` (TOTAL_i=42 FRAC_I=32 TOTAL_f=17 FRAC_F=15) | −4.493 | 118 | yes | no | 20 | 109 | 0 | 0 | 0 | synthesis |
+| `cmult` | not written yet | | | | | | | | | |
+| `delay_line` | not written yet | | | | | | | | | |
+| `detector` | not written yet | | | | | | | | | |
+| `fft` | not written yet | | | | | | | | | |
+| `fft_stage` | not written yet | | | | | | | | | |
+| `logdisp` | not written yet | | | | | | | | | |
+| `polyphase` | not written yet | | | | | | | | | |
+| `power` | not written yet | | | | | | | | | |
+| **Whole design** (`top`) | not written yet | | | | | | | | | |
+
+Each bar is one logged change, oldest at the top. Green meets 250 MHz, blue meets
+100 MHz, orange meets neither.
+
+![WNS of each module after each logged change](docs/images/timing_history.png)
+
+<!-- timing:end -->
+
 ## Setup
 
 ```bash
@@ -369,7 +410,7 @@ make check                              # lint + ruff + model tests + RTL tests
 - The stream drivers assume a beat transfers on a rising edge when `valid && ready`.
   Use `idle_prob=0, stall_prob=0` for back-to-back frames and non-zero values for random
   bubbles and backpressure. Run both.
-- The default `clock_reset()` expects ports named `clk` and `rst` (active-high). Pass other
+- The default `clock_reset()` expects ports named `clk` and `nrst` (active-low). Pass other
   names as arguments if yours differ.
 
 ### Waves
@@ -392,6 +433,25 @@ make synth TOP=fft GENERICS="N=4096"                 # fast estimate
 make impl  TOP=fft GENERICS="N=4096"                 # place & route: the number that counts
 #   PART=xc7a100tcsg324-1 (default, change for your board)  CLK=clk  PERIOD=4.000
 ```
+
+To compare modules, `make wns` synthesizes each one on its own and prints a table with the worst slack,
+fmax, logic levels, area and the endpoints of the slowest path:
+
+```bash
+make wns                                             # every module in rtl/
+make wns MODS="power narrow:TOTAL_i=34,FRAC_I=30,TOTAL_f=18,FRAC_F=15"   # pick modules, set parameters
+make wns MODS=power IMPL=1                           # with place & route
+```
+
+Add a note to log a result. That adds a line to [docs/timing.csv](docs/timing.csv) and updates the table
+and graph under [Timing and area](#timing-and-area):
+
+```bash
+make wns MODS=decimator NOTE="Registered the narrow output"
+```
+
+A module with no clock port is timed from input to output, as if it sat between two registers. Clocked
+modules are timed register to register, so logic between an input port and the first register isn't counted.
 
 Output is in `build/vivado/<top>[_generics]/`: `summary.txt` (WNS, approximate fmax, PASS/FAIL),
 timing and utilization reports, and checkpoints. The make target fails if timing fails.

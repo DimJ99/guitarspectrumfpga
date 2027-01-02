@@ -28,9 +28,9 @@ def _as_dict(data):
     return (data, False) if isinstance(data, dict) else ({"_": data}, True)
 
 
-async def clock_reset(dut, clk="clk", rst="rst", period_ns: float = 4.0, cycles: int = 5,
-                      active_high: bool = True):
-    """Start a clock (default 4 ns = 250 MHz) and pulse a synchronous reset."""
+async def clock_reset(dut, clk="clk", rst="nrst", period_ns: float = 4.0, cycles: int = 5,
+                      active_high: bool = False):
+    """Start a clock (default 4 ns = 250 MHz) and hold an active-low reset for `cycles` clocks."""
     from cocotb.clock import Clock
 
     c, r = getattr(dut, clk), getattr(dut, rst)

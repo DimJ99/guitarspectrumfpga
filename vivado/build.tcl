@@ -19,6 +19,7 @@ set generics [lrange $argv 6 end]
 
 set root [file normalize [file join [file dirname [info script]] ..]]
 file mkdir $outdir
+file delete [file join $outdir summary.txt]  ;# never leave an old result behind if this run fails
 
 proc find_rtl {dir} {
     set out {}
@@ -38,10 +39,30 @@ foreach f $srcs {
     if {[string match *.sv $f]} { read_verilog -sv $f } else { read_verilog $f }
 }
 
+# ROM contents for $readmemh: copy next to where Vivado runs
+foreach f [glob -nocomplain -directory [file join $root rtl rom] -type f *] { file copy -force $f [pwd] }
+
 # Clock constraint, generated so the period comes from the command line.
 set xdc [file join $outdir clocks.xdc]
 set fh [open $xdc w]
-puts $fh "create_clock -name clk -period $period \[get_ports $clk\]"
+# Does the top module use a clock? (looks for the port name in its source, comments stripped)
+set has_clk 1
+foreach f $srcs {
+    set sf [open $f]; set txt [read $sf]; close $sf
+    regsub -all {//[^\n]*} $txt {} txt
+    regsub -all {/\*.*?\*/} $txt {} txt
+    if {[regexp "\\mmodule\\s+$top\\M(.*?)\\mendmodule\\M" $txt -> body]} {
+        set has_clk [regexp "\\m$clk\\M" $body]
+    }
+}
+if {$has_clk} {
+    puts $fh "create_clock -name clk -period $period \[get_ports $clk\]"
+} else {
+    # Pure combinational block: time input -> output as if it sat between two registers.
+    puts $fh "create_clock -name virt -period $period"
+    puts $fh "set_input_delay 0 -clock virt \[all_inputs\]"
+    puts $fh "set_output_delay 0 -clock virt \[all_outputs\]"
+}
 close $fh
 read_xdc -mode out_of_context $xdc
 # Extra block-specific constraints, if you add any: vivado/<top>.xdc
@@ -73,6 +94,14 @@ set path [get_timing_paths -delay_type max -max_paths 1]
 set wns  [expr {[llength $path] ? [get_property SLACK $path] : "n/a"}]
 if {$wns eq ""} { set wns "n/a" }  ;# only unconstrained paths, e.g. a single register
 set fmax [expr {$wns ne "n/a" ? [format %.1f [expr {1000.0 / ($period - $wns)}]] : "n/a"}]
+set worst "n/a"
+set levels "n/a"
+if {$wns ne "n/a"} {
+    set worst  "[get_property STARTPOINT_PIN $path] -> [get_property ENDPOINT_PIN $path]"
+    set levels [get_property LOGIC_LEVELS $path]
+}
+proc count {pat} { return [llength [get_cells -quiet -hierarchical -filter "IS_PRIMITIVE && REF_NAME =~ $pat"]] }
+set area "LUT [count LUT*], FF [count FD*], DSP [count DSP48*], BRAM36 [count RAMB36*], BRAM18 [count RAMB18*]"
 set target [format %.1f [expr {1000.0 / $period}]]
 
 set summary [file join $outdir summary.txt]
@@ -83,12 +112,16 @@ foreach line [list \
     "stage:  $stage" \
     "target: $target MHz ($period ns)" \
     "WNS:    $wns ns" \
-    "fmax:   ~$fmax MHz" ] {
+    "fmax:   ~$fmax MHz" \
+    "paths:  [expr {$has_clk ? {register to register} : {input to output, no clock}}]" \
+    "levels: $levels" \
+    "worst:  $worst" \
+    "area:   $area" ] {
     puts $fh $line
     puts $line
 }
 if {$wns eq "n/a"} {
-    set verdict "NO TIMING PATHS (check clock port name '$clk')"
+    set verdict "NO TIMING PATHS (no logic between two registers, or it is all inside one DSP or BRAM)"
 } elseif {$wns >= 0} {
     set verdict "PASS"
 } else {

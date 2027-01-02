@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 
 from cocotb_tools.check_results import get_results
@@ -63,6 +64,11 @@ def run(toplevel: str, test_module: str, *, sources=None, parameters: dict | Non
         build_args += ["-Wno-fatal", "--assert", "-Wno-DECLFILENAME"]
         if waves:
             build_args += ["--trace-fst", "--trace-structs"]
+
+    # ROM contents: $readmemh("x.mem") looks in the folder the simulator runs in
+    build_dir.mkdir(parents=True, exist_ok=True)
+    for f in (RTL / "rom").glob("*"):
+        shutil.copy(f, build_dir)
 
     runner = get_runner(sim)
     runner.build(

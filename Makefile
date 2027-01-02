@@ -40,14 +40,16 @@ GEN_TAG  := $(if $(strip $(GENERICS)),_$(subst =,,$(subst $() ,_,$(strip $(GENER
 VIV_OUT  := build/vivado/$(TOP)$(GEN_TAG)
 PYSRC    := tools model tb
 
-export SIM WAVES SEED TESTCASE
+export SIM WAVES SEED TESTCASE NOTE
 
 .DEFAULT_GOAL := help
-.PHONY: help venv check lint test test-model waves py-lint fmt synth impl clean
+.PHONY: help venv mem wns timing-report check lint test test-model waves py-lint fmt synth impl clean
 
 help:
 	@echo "Setup"
 	@echo "  make venv                    create .venv and install requirements.txt"
+	@echo ""
+	@echo "  make mem                     write rtl/rom/ from the Python model"
 	@echo ""
 	@echo "Check"
 	@echo "  make test-model              pytest the Python model (model/test_*.py)"
@@ -62,6 +64,8 @@ help:
 	@echo "Vivado (out-of-context, reg-to-reg timing at PERIOD=$(PERIOD) ns)"
 	@echo "  make synth TOP=fft GENERICS='N=4096'"
 	@echo "  make impl  TOP=fft GENERICS='N=4096'     (+ place & route)"
+	@echo "  make wns [MODS='power narrow:FRAC_I=30,FRAC_F=15'] [IMPL=1] [JOBS=2]   WNS table per module"
+	@echo "  make wns MODS=power NOTE='registered the sum'    same, and log it for the README table + graph"
 	@echo "       PART=$(PART) CLK=$(CLK) VIVADO=$(VIVADO)"
 	@echo ""
 	@echo "Tools"
@@ -80,6 +84,10 @@ venv: .venv/.installed
 # pytest exits 5 when it collects no tests: treat that as "nothing yet", not failure.
 test-model: .venv/.installed
 	@$(PY) -m pytest model $(PYTEST_ARGS) || { rc=$$?; [ $$rc -eq 5 ] && echo "(no model tests yet)" || exit $$rc; }
+
+# regenerate the ROM contents in rtl/rom/ from the Python model
+mem: .venv/.installed
+	@$(PY) -m tools.gen_mem
 
 test: .venv/.installed
 	@$(PY) -m pytest $(if $(T),tb/test_$(T).py,tb) $(PYTEST_ARGS) || { rc=$$?; [ $$rc -eq 5 ] && echo "(no RTL tests yet)" || exit $$rc; }
@@ -120,6 +128,17 @@ define vivado_run
 	  -tclargs $(TOP) $(PART) $(CLK) $(PERIOD) $(CURDIR)/$(VIV_OUT) $(1) $(GENERICS)
 	@grep -q '^result: PASS' $(VIV_OUT)/summary.txt
 endef
+
+# WNS table, one synthesis per module. MODS='power narrow:TOTAL_i=34,FRAC_I=30' picks modules
+# and parameters, IMPL=1 adds place & route, JOBS is how many Vivados run at once.
+# NOTE='what changed' logs the result to docs/timing.csv and updates the README table and graph.
+wns: .venv/.installed
+	@$(PY) -m tools.wns $(MODS) $(if $(filter 1,$(IMPL)),--impl) -j $(or $(JOBS),2) \
+	  --part $(PART) --clk $(CLK) --period $(PERIOD)
+
+# redraw the README table and graph from docs/timing.csv (after editing a note, say)
+timing-report: .venv/.installed
+	@$(PY) -m tools.timing_report
 
 synth:
 	$(call vivado_run,0)
