@@ -17,6 +17,8 @@ has to match the fixed-point model bit for bit.
 The long-term goal is for the same box to stand in for a Focusrite Scarlett: guitar in, effects and
 headphones out with under 2 ms of delay, and recording to a computer over USB.
 
+https://github.com/user-attachments/assets/dc495548-97c7-4ba0-b27a-2979e0542cc3
+
 ## Status
 
 The floating-point Python model is complete: decimator, 4-tap polyphase filter bank, 4096-point FFT,
